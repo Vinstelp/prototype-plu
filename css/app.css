@@ -92,4 +92,27 @@ dialog input{width:100%;margin:6px 0 12px}
   #report img{max-width:100%;border:1px solid #ccc}
   #report .pb{page-break-before:always}
 }
-@media(max-width:860px){body{grid-template-columns:1fr;grid-template-rows:auto 60vh;overflow:auto;height:auto}aside{height:auto}#out{overflow:visible}main{height:60vh;position:sticky;top:0}}
+@media(max-width:860px){
+  html,body{height:auto}
+  body{display:flex;flex-direction:column;min-height:100%;overflow:visible}
+  aside{display:contents}
+  header{order:1;padding:12px 14px 8px;background:var(--panel)}
+  h1{font-size:18px}
+  .sub{font-size:12.5px;margin:2px 0 8px}
+  main{order:2;height:52vh;min-height:300px;border-bottom:1px solid var(--line)}
+  nav.tabs{order:3;position:sticky;top:0;z-index:20;background:var(--panel);padding:0 6px}
+  nav.tabs button{padding:11px 8px;font-size:13px}
+  #out{order:4;overflow:visible;padding:12px 14px 40px;background:var(--panel)}
+  .layers{top:8px;right:8px;left:8px;max-width:none;justify-content:flex-end;padding:3px;gap:2px}
+  .layers button{padding:6px 8px;font-size:12px}
+  .legend{left:8px;bottom:8px;font-size:11px;padding:5px 7px;line-height:1.5}
+  .legend div:nth-child(n+3){display:none}
+  .huge{font-size:26px}
+  .rules{grid-template-columns:1fr 84px}
+  .rules input{width:84px}
+  .kv{grid-template-columns:minmax(90px,auto) 1fr}
+  table.b{font-size:13px}
+  .scen button{grid-template-columns:1fr auto}
+  #sugg{top:42px}
+  input,select{font-size:16px}
+}

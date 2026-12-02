@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796191398';
-import * as Geo from './geo.js?v=1796191398';
-import * as R from './rules.js?v=1796191398';
-import * as A from './analysis.js?v=1796191398';
-import { reportHTML } from './report.js?v=1796191398';
+import * as D from './data.js?v=1796191458';
+import * as Geo from './geo.js?v=1796191458';
+import * as R from './rules.js?v=1796191458';
+import * as A from './analysis.js?v=1796191458';
+import { reportHTML } from './report.js?v=1796191458';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -19,7 +19,7 @@ let runId = 0;
 const wmts = (layer, fmt, style = 'normal') => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=${encodeURIComponent(style)}&TILEMATRIXSET=PM&FORMAT=${fmt}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`;
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const map = new maplibregl.Map({
-  container: 'map', center: [2.4, 46.6], zoom: 5.2, maxPitch: 75, preserveDrawingBuffer: true,
+  container: 'map', center: [2.4, 46.6], zoom: 5.2, maxPitch: 75, preserveDrawingBuffer: true, cooperativeGestures: matchMedia('(max-width: 860px)').matches,
   style: {
     version: 8,
     glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
