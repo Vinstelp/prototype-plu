@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796190910';
-import * as Geo from './geo.js?v=1796190910';
-import * as R from './rules.js?v=1796190910';
-import * as A from './analysis.js?v=1796190910';
-import { reportHTML } from './report.js?v=1796190910';
+import * as D from './data.js?v=1796191034';
+import * as Geo from './geo.js?v=1796191034';
+import * as R from './rules.js?v=1796191034';
+import * as A from './analysis.js?v=1796191034';
+import { reportHTML } from './report.js?v=1796191034';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -193,7 +193,7 @@ async function readReglement(force) {
       S.rules = { ...await R.aiRules(key, S.zone.properties.libelle, S.zp, S.gpu.details?.title), epaisseur: S.rules.epaisseur };
       S.rulesState = 'ok-ia';
     } else {
-      S.rules = { ...R.regexRules(S.zp.texte), epaisseur: S.rules.epaisseur };
+      S.rules = { ...R.regexRules(S.zp.texte, S.zone.properties.libelle), epaisseur: S.rules.epaisseur };
       S.rulesState = 'ok-motifs';
     }
   } catch (err) {

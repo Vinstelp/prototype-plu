@@ -77,21 +77,37 @@ export function zonePages(pages, label, max = 45) {
 }
 
 // ---------- Sans IA : motifs ----------
-export function regexRules(text) {
+export function regexRules(text, label = '') {
   const r = { ...DEFAULT_RULES, origine: 'motifs', notes: [] };
   const t = text.replace(/\s+/g, ' ');
-  const pageOf = i => { const m = text.slice(0, text.indexOf(t.slice(i, i + 30).split(' ')[0], 0) + 1).match(/\[\[page (\d+)\]\]/g); return m ? m[m.length - 1].replace(/\D/g, '') : '?'; };
-  const find = (re, key, conv = Number) => {
-    const m = re.exec(t);
-    if (m) { r[key] = conv(m[1].replace(',', '.')); r[key + 'Source'] = `Lu automatiquement : « ${m[0].slice(0, 110)}… »`; return true; }
-    return false;
-  };
-  find(/hauteur (?:maximale|maximum|des constructions)[^.]{0,120}?(?:ne peut|ne doit|est limitée|est fixée|ne pourra)[^.]{0,60}?(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i, 'hauteur');
-  find(/emprise au sol[^.]{0,120}?(?:ne peut|ne doit|est limitée|ne pourra|maximale)[^.]{0,60}?(\d{1,2})\s?%/i, 'ces');
-  find(/(?:voies?|emprises? publiques?|alignement)[^.]{0,160}?(?:recul|retrait)[^.]{0,60}?(?:minimum|minimal|au moins|d'au moins)?[^.]{0,20}?(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i, 'reculVoie');
-  find(/limites? séparatives?[^.]{0,160}?(?:au moins|minimum|minimale|ne peut être inférieure à)[^.]{0,40}?(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i, 'reculLimites');
-  find(/(?:pleine terre|espaces? verts?)[^.]{0,120}?(\d{1,2})\s?%/i, 'pleineTerre');
-  if (/H\s?\/\s?2|moitié de la hauteur/i.test(t)) { r.prospectRatio = 0.5; r.entreBatimentsSource = 'Règle de prospect L ≥ H/2 trouvée dans le texte'; }
+  const pageAt = i => { const m = t.slice(0, i).match(/\[\[page (\d+)\]\]/g); return m ? m[m.length - 1].replace(/\D/g, '') : '?'; };
+  const cite = (m, extra = '') => `Lu par mots-clés, p. ${pageAt(m.index)} : « ${m[0].replace(/\[\[page \d+\]\]/g, '').slice(0, 120).trim()}… »${extra}`;
+  const num = s => Number(s.replace(',', '.'));
+  // Une phrase propre au secteur (ex. « dans le secteur UCe1b, à 4 mètres ») l'emporte sur la règle générale
+  const sect = label ? new RegExp(`secteurs? ${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b[^.;]{0,200}?(\\d{1,2}(?:[.,]\\d)?)\\s?(?:m\\b|mètres)`, 'i') : null;
+  const set = (key, v, m, srcKey = key + 'Source', extra) => { r[key] = v; r[srcKey] = cite(m, extra); };
+  let m;
+  if ((m = /hauteur (?:maximale|maximum|des constructions|de façade)[^.]{0,140}?(?:ne peut|ne doit|est limitée|est fixée|ne pourra|n'excède|maximale de)[^.]{0,60}?(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i.exec(t))) set('hauteur', num(m[1]), m);
+  else if ((m = /hauteur[^.]{0,80}?(?:documents? graphiques?|plan des hauteurs|hauteur graphique)/i.exec(t))) { r.hauteurSource = cite(m, ' Hauteur fixée sur le plan des hauteurs : valeur par défaut à remplacer.'); r.notes.push('Hauteur définie graphiquement : à lire sur le plan des hauteurs.'); }
+  if ((m = /emprise au sol[^.]{0,60}?n.?\s?e\s?st pas r\s?é\s?glementée/i.exec(t))) set('ces', 0, m, 'cesSource', ' Un coefficient graphique peut s\'appliquer.');
+  else if ((m = /emprise au sol[^.]{0,120}?(?:ne peut|ne doit|est limitée|ne pourra|maximale|n'excède)[^.]{0,60}?(\d{1,2})\s?%/i.exec(t))) set('ces', num(m[1]), m);
+  if ((m = /(?:implantées?|s'implantent)[^.]{0,40}?(?:à l'alignement|en limite de référence)/i.exec(t))) set('reculVoie', 0, m);
+  else if ((m = /(?:voies?|emprises? publiques?|alignement)[^.]{0,160}?(?:recul|retrait)[^.]{0,60}?(?:minimum|minimal|au moins|d'au moins)?[^.]{0,20}?(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i.exec(t))) set('reculVoie', num(m[1]), m);
+  if ((m = /limites? séparatives?[^.]{0,200}?(?:au moins|minimum|minimale|ne peut être inférieur[e]? à|avec un minimum de)[^.]{0,40}?(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i.exec(t))) set('reculLimites', num(m[1]), m);
+  else if ((m = /implantées? sur (?:les deux |l'une des |une )?limites? séparatives?/i.exec(t))) set('reculLimites', 0, m);
+  if ((m = /(?:pleine terre|espaces? verts?)[^.]{0,120}?(\d{1,2})\s?%/i.exec(t))) set('pleineTerre', num(m[1]), m);
+  // Distance entre bâtiments sur un même terrain
+  const dz = /distance[^.]{0,120}?(?:deux constructions|constructions non contiguës|entre (?:deux )?(?:bâtiments|constructions))[^]{0,400}/i.exec(t);
+  if (dz) {
+    const zone = dz[0];
+    const ms = sect && sect.exec(zone);
+    const mg = /(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i.exec(zone);
+    if (ms) { r.entreBatimentsMin = num(ms[1]); r.prospectRatio = 0; r.entreBatimentsSource = cite({ index: dz.index, 0: zone }, ` Secteur ${label} : ${ms[1]} m.`); }
+    else if (/H\s?f?\s?\/\s?2|moitié de la hauteur/i.test(zone)) { r.prospectRatio = 0.5; if (mg) r.entreBatimentsMin = num(mg[1]); r.entreBatimentsSource = cite({ index: dz.index, 0: zone }); }
+    else if (mg) { r.entreBatimentsMin = num(mg[1]); r.prospectRatio = 0; r.entreBatimentsSource = cite({ index: dz.index, 0: zone }); }
+  } else if (/H\s?\/\s?2|moitié de la hauteur/i.test(t)) { r.prospectRatio = 0.5; r.entreBatimentsSource = 'Règle de prospect L ≥ H/2 trouvée dans le texte'; }
+  if ((m = /(\d)[,.]?(\d)?\s?places? de stationnement par logement/i.exec(t))) set('stationnement', num(m[1] + (m[2] ? '.' + m[2] : '')), m);
+  if ((m = /(\d{2})\s?% (?:minimum )?(?:de|du nombre de) logements? (?:locatifs? )?sociaux/i.exec(t))) set('logementSocial', num(m[1]), m);
   return r;
 }
 
