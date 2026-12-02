@@ -1,5 +1,5 @@
 // Rapport imprimable (2 à 5 pages) : Découverte, Scan ou Pro
-import { SOURCES } from './data.js?v=1796191458';
+import { SOURCES } from './data.js?v=1796192667';
 
 export function reportHTML(S, level, img, h) {
   const { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY } = h;
@@ -24,6 +24,7 @@ export function reportHTML(S, level, img, h) {
     ${row('Surface du terrain', `${fmt(S.parcelArea)} m² (cadastre)`)}
     ${row('Document d\'urbanisme', esc(d?.title || S.gpu.docs[0]?.du_type || (S.gpu.rnu ? 'Règlement national d\'urbanisme' : 'non trouvé')))}
     ${row('Zone', z ? `${esc(z.libelle)}${z.libelong ? ' · ' + esc(z.libelong) : ''}` : '—')}
+    ${row('Bâti existant', S.existant?.emprise ? `${fmt(S.existant.emprise)} m² au sol, ${S.existant.niveauxMax} niveau(x), environ ${fmt(S.existant.sdp)} m² de plancher${S.existant.logements ? `, ${S.existant.logements} logement(s)` : ''} (BD TOPO)` : 'aucun repéré (BD TOPO)')}
     ${s ? row('Emprise au sol du scénario', `${fmt(s.emprise)} m² (${fmt(100 * s.emprise / S.parcelArea)} % du terrain)`) : ''}
     ${S.ter ? row('Relief', `pente ${fmt(S.ter.pente, 1)} %, dénivelé ${fmt(S.ter.denivele, 1)} m, l'eau s'écoule vers ${esc(S.ter.sensEauTexte)}`) : ''}
     ${S.bilan ? row('Prix maximum du terrain (indicatif)', `<b>${k(S.bilan.prixTerrain)}</b>`) : ''}

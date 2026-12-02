@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796191458';
-import * as Geo from './geo.js?v=1796191458';
-import * as R from './rules.js?v=1796191458';
-import * as A from './analysis.js?v=1796191458';
-import { reportHTML } from './report.js?v=1796191458';
+import * as D from './data.js?v=1796192667';
+import * as Geo from './geo.js?v=1796192667';
+import * as R from './rules.js?v=1796192667';
+import * as A from './analysis.js?v=1796192667';
+import { reportHTML } from './report.js?v=1796192667';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -29,7 +29,7 @@ const map = new maplibregl.Map({
       cadastre: { type: 'raster', tiles: [wmts('CADASTRALPARCELS.PARCELLAIRE_EXPRESS', 'image/png', 'PCI vecteur')], tileSize: 256, minzoom: 14, maxzoom: 20 },
       bdtopo: { type: 'vector', tiles: ['https://data.geopf.fr/tms/1.0.0/BDTOPO/{z}/{x}/{y}.pbf'], minzoom: 15, maxzoom: 19, attribution: 'BD TOPO © IGN' },
       zone: { type: 'geojson', data: EMPTY }, parcel: { type: 'geojson', data: EMPTY }, buildable: { type: 'geojson', data: EMPTY },
-      blocks: { type: 'geojson', data: EMPTY }, eau: { type: 'geojson', data: EMPTY }, flow: { type: 'geojson', data: EMPTY },
+      blocks: { type: 'geojson', data: EMPTY }, existant: { type: 'geojson', data: EMPTY }, eau: { type: 'geojson', data: EMPTY }, flow: { type: 'geojson', data: EMPTY },
     },
     layers: [
       { id: 'plan', type: 'raster', source: 'plan' },
@@ -41,6 +41,7 @@ const map = new maplibregl.Map({
       { id: 'parcel-line', type: 'line', source: 'parcel', paint: { 'line-color': '#0b5d63', 'line-width': 3 } },
       { id: 'buildable', type: 'fill', source: 'buildable', paint: { 'fill-color': '#2f7d32', 'fill-opacity': .22 } },
       { id: 'buildable-line', type: 'line', source: 'buildable', paint: { 'line-color': '#2f7d32', 'line-width': 1.5, 'line-dasharray': [3, 2] } },
+      { id: 'existant', type: 'line', source: 'existant', paint: { 'line-color': '#5b616b', 'line-width': 2, 'line-dasharray': [1, 1] } },
       { id: 'bati3d', type: 'fill-extrusion', source: 'bdtopo', 'source-layer': 'batiment', minzoom: 15, layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': '#cfc9bd', 'fill-extrusion-height': ['coalesce', ['get', 'hauteur'], 6], 'fill-extrusion-opacity': .85 } },
       { id: 'blocks', type: 'fill-extrusion', source: 'blocks', paint: { 'fill-extrusion-color': '#e0752d', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': .9 } },
       { id: 'flow', type: 'line', source: 'flow', paint: { 'line-color': '#1f6fd1', 'line-width': 4 }, layout: { 'line-cap': 'round' } },
@@ -124,24 +125,25 @@ async function run(parcel, label) {
   S = { rulesErr: null, parcel, label, pt, lon, lat, parcelArea: turf.area(parcel), perimetre: turf.length(turf.polygonToLine(parcel), { units: 'meters' }), rules: { ...R.DEFAULT_RULES }, rulesState: 'attente', bilanP: {}, synthAI: null, aiState: null, selIdx: 0, startedAt: new Date() };
   $('#tabs').hidden = false;
   await mapReady; if (id !== runId) return;
-  src('parcel').setData(parcel); ['zone', 'buildable', 'blocks', 'eau', 'flow'].forEach(s => src(s).setData(EMPTY));
+  src('parcel').setData(parcel); ['zone', 'buildable', 'blocks', 'eau', 'flow', 'existant'].forEach(s => src(s).setData(EMPTY));
   const b = turf.bbox(parcel); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 });
   status('Collecte des données : urbanisme, risques, relief, cours d\'eau, prix…', 15);
   render();
-  const [gpu, neigh, risques, eau, grid, dvf] = await Promise.allSettled([
+  const [gpu, neigh, risques, eau, grid, dvf, bati] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
-    D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat),
+    D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat), D.batiExistant(parcel),
   ]);
   if (id !== runId) return;
   const v = r => r.status === 'fulfilled' ? r.value : null;
   S.gpu = v(gpu) || { docs: [], sup: [], prescriptions: [], infos: [], zone: null, errors: [gpu.reason?.message] };
-  S.zone = S.gpu.zone; S.neigh = v(neigh) || []; S.risques = v(risques) || {}; S.dvf = v(dvf);
-  S.errors = [gpu, neigh, risques, eau, grid, dvf].map((r, i) => r.status === 'rejected' ? `${['Urbanisme', 'Voisins', 'Risques', "Cours d'eau", 'Relief', 'Prix DVF'][i]} : ${r.reason?.message}` : null).filter(Boolean);
+  S.zone = S.gpu.zone; S.neigh = v(neigh) || []; S.risques = v(risques) || {}; S.dvf = v(dvf); S.existant = v(bati);
+  S.errors = [gpu, neigh, risques, eau, grid, dvf, bati].map((r, i) => r.status === 'rejected' ? `${['Urbanisme', 'Voisins', 'Risques', "Cours d'eau", 'Relief', 'Prix DVF', 'Bâti existant'][i]} : ${r.reason?.message}` : null).filter(Boolean);
   S.eau = (v(eau) || []).map(f => ({ f, nom: f.properties.cpx_toponyme_de_cours_d_eau || 'cours d\'eau sans nom', permanent: f.properties.persistance === 'Permanent', dist: Geo.distanceTo(parcel, f) })).filter(e => e.dist != null && e.dist <= 300);
   S.ter = Geo.terrain(v(grid), parcel);
   S.edges = Geo.classifyEdges(parcel, S.neigh);
   S.idf = ['75', '77', '78', '91', '92', '93', '94', '95'].includes(parcel.properties.code_dep);
   if (S.zone) src('zone').setData(S.zone);
+  if (S.existant?.batiments?.length) src('existant').setData(turf.featureCollection(S.existant.batiments.map(b => b.f)));
   src('eau').setData(turf.featureCollection(S.eau.map(e => e.f)));
   drawFlow();
   if (S.gpu.rnu) { S.rules = { ...R.RNU_RULES }; S.rulesState = 'rnu'; }
@@ -150,11 +152,17 @@ async function run(parcel, label) {
   await readReglement(false);
 }
 
+// Périmètre d'attente de projet (L151-41 5°) : codé 05-07 dans le standard CNIG, ce n'est pas un emplacement réservé
+const isPAPAG = p => (p.properties.typepsc === '05' && p.properties.stypepsc === '07') || /constructibilit[ée] limit|attente de projet|L\.?\s?151-41/i.test(`${p.properties.libelle} ${p.properties.txt}`);
+// Un polygone d'inconstructibilité qui recouvre exactement le périmètre d'attente en est un doublon
+const doublonPAPAG = p => S.gpu.prescriptions.some(q => isPAPAG(q) && q.geometry && p.geometry && Math.abs(turf.area(q) - turf.area(p)) < 0.01 * turf.area(q));
 function exclusions() {
   const ex = [];
   for (const p of S.gpu.prescriptions) {
+    if (!p.geometry || !/Polygon/.test(p.geometry.type) || isPAPAG(p)) continue;
     const t = `${p.properties.libelle} ${p.properties.txt}`;
-    if (p.geometry && /Polygon/.test(p.geometry.type) && (/espace boisé|EBC|emplacement réservé/i.test(t) || ['01', '05'].includes(p.properties.typepsc))) ex.push(p);
+    if (/espace boisé|EBC|emplacement réservé/i.test(t) || ['01', '05'].includes(p.properties.typepsc)) ex.push(p);
+    else if (/inconstructib/i.test(t) && !doublonPAPAG(p)) ex.push(p);
   }
   for (const e of S.eau) if (e.dist <= (S.rules.reculCoursEau || 0) + 5) { try { ex.push(turf.buffer(e.f, S.rules.reculCoursEau, { units: 'meters' })); } catch {} }
   return ex;
@@ -162,14 +170,16 @@ function exclusions() {
 
 function recompute() {
   const r = S.rules;
-  S.buildable = Geo.footprintZone(S.parcel, S.edges, r, exclusions());
+  const ex = exclusions();
+  S.buildable = Geo.footprintZone(S.parcel, S.edges, r, ex);
+  S.surfReculs = (() => { const z = ex.length ? Geo.footprintZone(S.parcel, S.edges, r, []) : S.buildable; return z ? turf.area(z) : 0; })();
   S.allScen = Geo.scenarios(S.parcel, S.buildable, r, S.ter);
   S.picks = Geo.pickScenarios(S.allScen, S.ter);
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre });
+  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(isPAPAG), texteReglement: S.zp?.texte, edges: S.edges });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
-  S.synth = A.localSynthese(S.constats, S.picks[0], S.bilan);
+  S.synth = A.localSynthese(S.constats, S.picks[0], S.bilan, S.existant);
   drawScenario();
   render();
 }
@@ -236,6 +246,7 @@ function dossier() {
     cours_eau: S.eau.slice(0, 3).map(e => ({ nom: e.nom, distance_m: e.dist, permanent: e.permanent })),
     servitudes: [...new Set(S.gpu.sup.map(x => `${x.properties.suptype} ${x.properties.nomsuplitt || ''}`))],
     risques: S.risques,
+    bati_existant: S.existant && { emprise_m2: Math.round(S.existant.emprise), sdp_estimee_m2: Math.round(S.existant.sdp), niveaux: S.existant.niveauxMax, logements: S.existant.logements, usages: S.existant.usages },
     cotes_parcelle: S.edges.map(e => ({ type: e.type, longueur_m: Math.round(e.longueur) })),
     scenarios: S.picks.map(p => ({ nom: p.label, orientation_deg: p.orientation, sdp_m2: Math.round(p.sdp), emprise_m2: Math.round(p.emprise), niveaux: p.niveaux, batiments: p.nbBlocs, terrassement_m3: p.terrassement, angle_avec_ecoulement_deg: p.barrageEau })),
     bilan: S.bilan && { prix_vente_m2: S.bilan.prixNeuf, ca_ht: Math.round(S.bilan.caHT), charge_fonciere: Math.round(S.bilan.charge), prix_terrain_max: Math.round(S.bilan.prixTerrain) },
@@ -281,6 +292,7 @@ function vSynthese() {
     <div class="hint" style="margin-top:2px">${S.bloque ? `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'} : construction neuve en principe interdite.${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}` : s ? `de surface de plancher possible, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s)` : ''}</div>
     <p style="margin:10px 0 0"><span class="verdict ${vClass(syn.verdict)}">${esc(syn.verdict)}</span> ${ai}</p>
     <dl class="kv" style="margin-top:10px"><dt>Terrain</dt><dd>${fmt(S.parcelArea)} m²</dd>
+    <dt>Déjà construit</dt><dd>${S.existant?.emprise ? `${fmt(S.existant.emprise)} m² au sol, ${S.existant.niveauxMax} niveau(x), environ ${fmt(S.existant.sdp)} m² de plancher${S.existant.logements ? `, ${S.existant.logements} logement(s)` : ''}` : S.existant ? 'terrain nu (BD TOPO)' : 'inconnu'}</dd>
     <dt>Zone</dt><dd>${z ? `${esc(z.libelle)} (${esc(S.gpu.docs[0]?.du_type || '')})` : S.gpu.rnu ? 'RNU' : '—'}</dd>
     ${s ? `<dt>Emprise au sol</dt><dd>${fmt(s.emprise)} m² (${fmt(100 * s.emprise / S.parcelArea)} %)</dd>` : ''}
     ${S.ter ? `<dt>Relief</dt><dd>pente ${fmt(S.ter.pente, 1)} %, l'eau va vers ${esc(S.ter.sensEauTexte)}</dd>` : ''}
@@ -339,6 +351,7 @@ function vContraintes() {
   return `
   ${Object.entries(groups).map(([d, l]) => `<div class="card"><h2>${esc(d)}</h2>${l.map(fItem).join('')}</div>`).join('')}
   <div class="card"><h2>Données brutes</h2><dl class="kv">
+    <dt>Bâti existant</dt><dd>${S.existant?.emprise ? S.existant.batiments.map(b => `${fmt(b.surParcelle)} m² au sol, ${b.niveaux} niv., ${b.hauteur ? fmt(b.hauteur, 1) + ' m' : 'hauteur ?'}${b.usage ? ', ' + esc(b.usage) : ''}`).join(' ; ') : 'aucun'}</dd>
     <dt>Côtés sur rue</dt><dd>${S.edges.filter(e => e.type === 'voie').length} sur ${S.edges.length}</dd>
     ${S.ter ? `<dt>Altitude</dt><dd>${fmt(S.ter.zmin, 1)} à ${fmt(S.ter.zmax, 1)} m</dd>` : ''}
     <dt>Cours d'eau (300 m)</dt><dd>${S.eau.length ? S.eau.slice(0, 3).map(e => `${esc(e.nom)} à ${e.dist} m`).join(', ') : 'aucun'}</dd>
@@ -361,7 +374,7 @@ function vImplantation() {
     <dt>Surface de plancher</dt><dd><b>${fmt(s.sdp)} m²</b></dd><dt>Niveaux</dt><dd>${s.niveaux} (R+${s.niveaux - 1}), ${fmt(s.hauteur, 1)} m</dd>
     <dt>Emprise au sol</dt><dd>${fmt(s.emprise)} m²${S.rules.ces ? ` sur ${fmt(S.parcelArea * S.rules.ces / 100)} m² autorisés` : ''}</dd>
     <dt>Écart entre bâtiments</dt><dd>${fmt(s.gap, 1)} m</dd><dt>Zone au sol après reculs</dt><dd>${S.buildable ? fmt(turf.area(S.buildable)) : 0} m²</dd></dl>
-    <p class="hint">Méthode : la parcelle est réduite des reculs (rue, limites, cours d'eau, espaces boisés), puis remplie de bâtiments de ${fmt(S.rules.epaisseur)} m d'épaisseur espacés selon la règle de distance. On garde la meilleure orientation, et des variantes qui réduisent le terrassement ou laissent passer l'eau. Surface de plancher = emprise × niveaux × 0,9.</p></div>`;
+    <p class="hint">Méthode : la parcelle est réduite des reculs (rue, limites, cours d'eau, espaces boisés), puis remplie de bâtiments de ${fmt(S.rules.epaisseur)} m d'épaisseur espacés selon la règle de distance. On garde la meilleure orientation, et des variantes qui réduisent le terrassement ou laissent passer l'eau. Surface de plancher = emprise × niveaux × 0,9. Le calcul suppose le terrain libéré : le bâti existant${S.existant?.emprise ? ` (${fmt(S.existant.emprise)} m² au sol)` : ''} est comparé dans l'onglet Synthèse.</p></div>`;
 }
 
 const BILAN_FIELDS = [['prixNeufM2', 'Prix de vente neuf (€/m² habitable)'], ['coutTravauxM2', 'Coût des travaux (€/m² SDP)'], ['coutPlaceSousSol', 'Coût d\'une place en sous-sol (€)'], ['partSousSol', 'Part des places en sous-sol (0 à 1)'], ['tauxTA', 'Taux communal de taxe d\'aménagement (%)'], ['marge', 'Marge visée (% du CA HT)']];

@@ -72,7 +72,16 @@ export function zonePages(pages, label, max = 45) {
     const best = groups.sort((x, y) => y.s - x.s)[0];
     if (best.s < 3) continue;
     const a = Math.max(0, best.a - 1), b = Math.min(pages.length - 1, best.b + 2, a + max - 1);
-    return { variante: v, debut: a + 1, fin: b + 1, texte: pages.slice(a, b + 1).map((t, k) => `\n[[page ${a + k + 1}]]\n${t}`).join('') };
+    let texte = pages.slice(a, b + 1).map((t, k) => `\n[[page ${a + k + 1}]]\n${t}`).join('');
+    // on coupe au titre de la zone (« Dispositions applicables à la zone UF ») et au titre de la zone suivante
+    const H = /dispositions\s+applicables\s+(?:à|a|aux)\s+(?:la\s+)?zones?\s+([A-Za-z0-9]+)/gi; let m, debutZ = -1, finZ = -1;
+    while ((m = H.exec(texte))) {
+      if (debutZ < 0 && m[1].toLowerCase() === v.toLowerCase()) debutZ = m.index;
+      else if (debutZ >= 0 && !m[1].toLowerCase().startsWith(v.toLowerCase()) && m.index > debutZ) { finZ = m.index; break; }
+    }
+    if (debutZ > 0) { const pm = texte.slice(0, debutZ).match(/\[\[page \d+\]\]/g); texte = (pm ? pm[pm.length - 1] + '\n' : '') + texte.slice(debutZ, finZ > 0 ? finZ : undefined); }
+    const pg = texte.match(/\[\[page (\d+)\]\]/g)?.map(x => +x.replace(/\D/g, '')) || [a + 1, b + 1];
+    return { variante: v, debut: pg[0], fin: pg[pg.length - 1], texte };
   }
   return null;
 }
@@ -80,7 +89,7 @@ export function zonePages(pages, label, max = 45) {
 // ---------- Sans IA : motifs ----------
 export function regexRules(text, label = '') {
   const r = { ...DEFAULT_RULES, origine: 'motifs', notes: [] };
-  const t = text.replace(/\s+/g, ' ');
+  const t = text.replace(/\s+/g, ' ').replace(/(\d) , (\d)/g, '$1,$2');
   const pageAt = i => { const m = t.slice(0, i).match(/\[\[page (\d+)\]\]/g); return m ? m[m.length - 1].replace(/\D/g, '') : '?'; };
   const cite = (m, extra = '') => `Lu par mots-clés, p. ${pageAt(m.index)} : « ${m[0].replace(/\[\[page \d+\]\]/g, '').slice(0, 120).trim()}… »${extra}`;
   const num = s => Number(s.replace(',', '.'));
@@ -88,13 +97,15 @@ export function regexRules(text, label = '') {
   const sect = label ? new RegExp(`secteurs? ${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b[^.;]{0,200}?(\\d{1,2}(?:[.,]\\d)?)\\s?(?:m\\b|mètres)`, 'i') : null;
   const set = (key, v, m, srcKey = key + 'Source', extra) => { r[key] = v; r[srcKey] = cite(m, extra); };
   let m;
-  if ((m = /hauteur (?:maximale|maximum|des constructions|de façade)[^.]{0,140}?(?:ne peut|ne doit|est limitée|est fixée|ne pourra|n'excède|maximale de)[^.]{0,60}?(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i.exec(t))) set('hauteur', num(m[1]), m);
+  if ((m = /hauteur (?:maximale|maximum|des constructions|de façade)[^.]{0,140}?(?:ne peut|ne doit|est limitée|est fixée|ne pourra|n'excède|maximale de)[^.]{0,60}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('hauteur', num(m[1]), m);
+  else if ((m = /hauteur[^.]{0,120}?(?:n.excède|ne doit pas excéder|limitée à|ne peut excéder|maximale)[^.]{0,30}?R\s?\+\s?(\d)(\s?\+\s?(?:c\s?o\s?m\s?b\s?l\s?e\s?s|attique))?/i.exec(t))) { r.hauteur = 3 * (+m[1] + 1) + 0.5; r.hauteurSource = cite(m, ` Soit ${+m[1] + 1} niveaux${m[2] ? ' plus combles ou attique (non comptés ici)' : ''}.`); }
   else if ((m = /hauteur[^.]{0,80}?(?:documents? graphiques?|plan des hauteurs|hauteur graphique)/i.exec(t))) { r.hauteurSource = cite(m, ' Hauteur fixée sur le plan des hauteurs : valeur par défaut à remplacer.'); r.notes.push('Hauteur définie graphiquement : à lire sur le plan des hauteurs.'); }
   if ((m = /emprise au sol[^.]{0,60}?n.?\s?e\s?st pas r\s?é\s?glementée/i.exec(t))) set('ces', 0, m, 'cesSource', ' Un coefficient graphique peut s\'appliquer.');
   else if ((m = /emprise au sol[^.]{0,120}?(?:ne peut|ne doit|est limitée|ne pourra|maximale|n'excède)[^.]{0,60}?(\d{1,2})\s?%/i.exec(t))) set('ces', num(m[1]), m);
-  if ((m = /(?:implantées?|s'implantent)[^.]{0,40}?(?:à l'alignement|en limite de référence)/i.exec(t))) set('reculVoie', 0, m);
-  else if ((m = /(?:voies?|emprises? publiques?|alignement)[^.]{0,160}?(?:recul|retrait)[^.]{0,60}?(?:minimum|minimal|au moins|d'au moins)?[^.]{0,20}?(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i.exec(t))) set('reculVoie', num(m[1]), m);
-  if ((m = /limites? séparatives?[^.]{0,200}?(?:au moins|minimum|minimale|ne peut être inférieur[e]? à|avec un minimum de)[^.]{0,40}?(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i.exec(t))) set('reculLimites', num(m[1]), m);
+  if ((m = /(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)\s?(?:minimum|au moins)?\s?(?:de|par rapport à) l.alignement(?![^.]{0,80}services publics)/i.exec(t))) set('reculVoie', num(m[1]), m);
+  else if ((m = /(?:implantées?|s'implantent)[^.]{0,40}?(?:à l'alignement|en limite de référence)/i.exec(t))) set('reculVoie', 0, m);
+  else if ((m = /(?:voies?|emprises? publiques?|alignement)(?:(?!services publics|intérêt collectif)[^.]){0,160}?(?:recul|retrait)[^.]{0,60}?(?:minimum|minimal|au moins|d'au moins)?[^.]{0,20}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('reculVoie', num(m[1]), m);
+  if ((m = /limites? séparatives?[^.]{0,200}?(?:au moins|minimum|minimale|ne peut être inférieur[e]? à|avec un minimum de)[^.]{0,40}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('reculLimites', num(m[1]), m);
   else if ((m = /implantées? sur (?:les deux |l'une des |une )?limites? séparatives?/i.exec(t))) set('reculLimites', 0, m);
   if ((m = /(?:pleine terre|espaces? verts?)[^.]{0,120}?(\d{1,2})\s?%/i.exec(t))) set('pleineTerre', num(m[1]), m);
   // Distance entre bâtiments sur un même terrain
@@ -102,7 +113,7 @@ export function regexRules(text, label = '') {
   if (dz) {
     const zone = dz[0];
     const ms = sect && sect.exec(zone);
-    const mg = /(\d{1,2}(?:[.,]\d)?)\s?(?:m\b|mètres)/i.exec(zone);
+    const mg = /(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(zone);
     if (ms) { r.entreBatimentsMin = num(ms[1]); r.prospectRatio = 0; r.entreBatimentsSource = cite({ index: dz.index, 0: zone }, ` Secteur ${label} : ${ms[1]} m.`); }
     else if (/H\s?f?\s?\/\s?2|moitié de la hauteur/i.test(zone)) { r.prospectRatio = 0.5; if (mg) r.entreBatimentsMin = num(mg[1]); r.entreBatimentsSource = cite({ index: dz.index, 0: zone }); }
     else if (mg) { r.entreBatimentsMin = num(mg[1]); r.prospectRatio = 0; r.entreBatimentsSource = cite({ index: dz.index, 0: zone }); }

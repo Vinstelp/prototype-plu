@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796191458';
+import { askClaude } from './rules.js?v=1796192667';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -23,7 +23,23 @@ export function analyse(ctx) {
   for (const n of rules.notes || []) add('Règlement', 'mineur', 'Point du règlement', n, 'Règlement de zone');
   const ebc = gpu.prescriptions.filter(p => /bois|EBC|espace boisé/i.test(`${p.properties.libelle} ${p.properties.txt}`) || p.properties.typepsc === '01');
   if (ebc.length) add('Règlement', 'majeur', 'Espace boisé classé sur la parcelle', "Aucune construction ni défrichement possible dans son périmètre ; il est retiré de la surface constructible.", 'PLU, prescription EBC', "Implanter le bâti hors du périmètre boisé ; il compte souvent dans la pleine terre.");
-  const er = gpu.prescriptions.filter(p => /emplacement réservé/i.test(`${p.properties.libelle} ${p.properties.txt}`) || p.properties.typepsc === '05');
+  const papag = ctx.papag || [];
+  const er = gpu.prescriptions.filter(p => !papag.includes(p) && (/emplacement réservé/i.test(`${p.properties.libelle} ${p.properties.txt}`) || p.properties.typepsc === '05'));
+  if (papag.length) {
+    // L151-41 5° : gel de 5 ans au plus. On cherche la date de départ dans le règlement.
+    const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+    const txt = (ctx.texteReglement || '').replace(/\s+/g, ' ');
+    const m = /(\d+)\s?ans?[^.]{0,80}?(?:compter|partir)[^.]{0,80}?(\d{1,2})(?:er)?\s(janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre)\s(\d{4})/i.exec(txt);
+    const lim = /dans la limite de (\d+)\s?m/i.exec(txt);
+    let fin = null;
+    if (m) { const mo = MOIS.findIndex(x => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '') === m[3].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')); fin = new Date(+m[4] + (+m[1] || 5), mo, +m[2]); }
+    const expire = fin && fin < new Date();
+    const finTxt = fin && fin.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+    add('Règlement', expire ? 'majeur' : 'bloquant', expire ? "Périmètre d'attente de projet, a priori expiré" : "Périmètre d'attente de projet (constructibilité gelée)",
+      `Le terrain est dans un périmètre de constructibilité limitée (article L.151-41 5° du code de l'urbanisme) : pendant ${m ? m[1] : '5'} ans au plus, seules l'adaptation de l'existant et de petites extensions${lim ? ` (${lim[1]} m² de plancher au total)` : ''} sont admises. ${fin ? (expire ? `Le règlement fait courir ce gel jusqu'au ${finTxt} : il est donc échu, et les règles normales de la zone devraient s'appliquer.` : `Le gel court jusqu'au ${finTxt}.`) : "La date de fin n'a pas été trouvée dans le règlement."} Le périmètre figure pourtant toujours sur le plan publié.`,
+      'PLU, prescription 05-07 (L.151-41 5°)' + (m ? ', règlement de zone' : ''),
+      expire ? "Faire confirmer par la mairie que le gel est levé (certificat d'urbanisme), et lire l'OAP du secteur qui fixe le projet attendu." : "Attendre la levée du gel, ou se rapprocher de la commune : elle peut acquérir le terrain (droit de délaissement).");
+  }
   if (er.length) add('Règlement', 'majeur', 'Emplacement réservé', "Une partie du terrain est réservée pour un équipement ou une voie : la collectivité peut l'acquérir.", 'PLU, emplacement réservé', "Retirer l'emprise réservée du projet ou utiliser le droit de délaissement.");
   const oap = gpu.prescriptions.filter(p => /OAP|orientation/i.test(`${p.properties.libelle} ${p.properties.txt}`));
   if (oap.length) add('Règlement', 'mineur', "Périmètre d'OAP", "Le projet doit être compatible avec les orientations d'aménagement du secteur (accès, densité, espaces verts).", 'PLU, OAP', "Lire l'OAP : elle impose souvent l'implantation ou les accès.");
@@ -84,13 +100,29 @@ export function analyse(ctx) {
     const ratio = best.emprise / (parcelArea * rules.ces / 100);
     if (ratio < 0.6) add('Croisement', 'mineur', "L'emprise autorisée n'est pas atteinte", `Les reculs et la forme de la parcelle ne permettent d'utiliser que ${Math.round(ratio * 100)} % de l'emprise au sol autorisée.`, 'Moteur d\'implantation', "Vérifier si le règlement autorise une implantation sur limite séparative, ce qui libère de la surface.");
   }
+  // --- Bâti existant ---
+  const ex = ctx.existant;
+  if (ex?.emprise > 0) {
+    add('Existant', 'info', `Déjà bâti : environ ${fmt(ex.sdp)} m² de plancher`, `${fmt(ex.emprise)} m² au sol, ${ex.niveauxMax} niveau(x)${ex.hauteurMax ? `, ${fmt(ex.hauteurMax, 1)} m de haut` : ''}${ex.logements ? `, ${ex.logements} logement(s)` : ''}. Estimation : emprise × niveaux × 0,85.`, 'BD TOPO (IGN), bâtiments');
+    if (rules.ces > 0 && ex.emprise > parcelArea * rules.ces / 100 * 1.02) add('Existant', 'majeur', "Le bâti existant dépasse l'emprise autorisée",
+      `${fmt(ex.emprise)} m² au sol aujourd'hui pour ${fmt(parcelArea * rules.ces / 100)} m² autorisés (${rules.ces} %). Une reconstruction devrait être plus petite au sol.`, 'BD TOPO + règlement (emprise)',
+      "Garder le bâtiment et le réhabiliter ou le surélever : les travaux qui n'aggravent pas l'écart à la règle restent possibles. Une démolition-reconstruction perd ce droit acquis.");
+    if (best && best.sdp < ex.sdp * 0.95) add('Existant', 'majeur', 'Démolir pour reconstruire ferait perdre de la surface',
+      `Le meilleur scénario neuf donne environ ${fmt(best.sdp)} m² de plancher, contre environ ${fmt(ex.sdp)} m² existants.`, 'Moteur d\'implantation + BD TOPO',
+      'Étudier la réhabilitation, la surélévation ou le changement de destination plutôt que la démolition.');
+    else if (best) add('Existant', 'info', 'Le neuf permettrait plus que l\'existant', `Environ ${fmt(best.sdp)} m² en neuf contre ${fmt(ex.sdp)} m² aujourd'hui, soit ${fmt(best.sdp - ex.sdp)} m² de plus, démolition comprise.`, 'Moteur d\'implantation + BD TOPO', 'Chiffrer la démolition et le relogement éventuel des occupants dans le bilan.');
+  }
   if (!best && parcelArea) {
     const larg = ctx.perimetre ? 2 * parcelArea / ctx.perimetre : null;
-    const besoin = 2 * (rules.reculLimites || 0) + 6;
-    add('Implantation', 'bloquant', 'Aucun bâtiment ne tient dans la parcelle avec ces règles',
-      `${larg ? `La parcelle est étroite (largeur moyenne d'environ ${fmt(larg)} m) : ` : ''}une fois retirés les reculs de ${rules.reculVoie} m sur rue et ${rules.reculLimites} m sur les limites${rules.reculLimites ? `, il faut au moins ${besoin} m de large pour loger un bâtiment de 6 m` : ''}.`,
+    const sr = ctx.surfReculs ?? 0, sc = ctx.surfConstructible ?? 0;
+    const voies = (ctx.edges || []).filter(e => e.type === 'voie').length;
+    const cause = sr < 20
+      ? `${larg ? `La parcelle est petite ou étroite (${fmt(parcelArea)} m², largeur moyenne d'environ ${fmt(larg)} m)${voies > 2 ? ', avec plusieurs côtés sur rue' : ''}. ` : ''}Une fois retirés les reculs retenus (${rules.reculVoie} m sur rue, ${rules.reculLimites} m sur les limites), il ne reste que ${fmt(sr)} m² au sol.`
+      : `Après les reculs il reste ${fmt(sr)} m², mais les prescriptions du plan (espace boisé, emplacement réservé, zone inconstructible ou berges) en retirent l'essentiel : il reste ${fmt(sc)} m².`;
+    add('Implantation', ex?.emprise > 0 ? 'majeur' : 'bloquant', 'Aucun bâtiment neuf ne tient dans la parcelle avec ces règles',
+      `${cause} Le calcul suppose le terrain libre : il ne tient pas compte du bâti existant, qui peut être conservé.`,
       'Moteur d\'implantation, règles retenues',
-      "Vérifier dans le règlement si l'implantation sur limite séparative est permise (recul 0), ou envisager un regroupement avec la parcelle voisine.");
+      sr < 20 ? "Vérifier les reculs dans l'onglet Règles (beaucoup de PLU autorisent l'implantation sur limite ou à l'alignement), ou envisager un regroupement avec la parcelle voisine." : "Vérifier sur le plan de zonage l'emprise exacte de la prescription qui couvre le terrain.");
   }
   if (best) add('Synthèse', 'info', `Jusqu'à environ ${fmt(best.sdp)} m² de surface de plancher`, `${best.nbBlocs} bâtiment(s), ${best.niveaux} niveaux (R+${best.niveaux - 1}), ${fmt(best.emprise)} m² d'emprise au sol, ${Math.round(best.gap)} m entre bâtiments.`, 'Moteur d\'implantation, règles retenues');
 
@@ -143,7 +175,7 @@ export async function aiSynthese(apiKey, dossier) {
 }
 
 // Synthèse sans IA, à partir des constats
-export function localSynthese(constats, best, bil) {
+export function localSynthese(constats, best, bil, ex) {
   const bloq = constats.filter(c => c.gravite === 'bloquant'), maj = constats.filter(c => c.gravite === 'majeur');
   const verdict = bloq.length ? 'défavorable' : maj.length >= 3 ? 'difficile' : maj.length ? 'favorable sous conditions' : 'favorable';
   const phr = [];
@@ -151,6 +183,7 @@ export function localSynthese(constats, best, bil) {
   if (best && !bloq.length) phr.push(`On peut viser environ ${fmt(best.sdp)} m² de surface de plancher sur ${best.niveaux} niveaux.`);
   else if (best) phr.push(`Si ce point était levé, la géométrie permettrait environ ${fmt(best.sdp)} m² de surface de plancher.`);
   if (maj.length) phr.push(`${maj.length} point(s) majeur(s) à traiter, dont : ${maj.slice(0, 2).map(m => m.titre.toLowerCase()).join(' ; ')}.`);
+  if (ex?.emprise > 0) phr.push(`Le terrain porte déjà environ ${fmt(ex.sdp)} m² de plancher${ex.logements ? ` (${ex.logements} logements)` : ''}.`);
   if (bil?.prixTerrain > 0) phr.push(`Le bilan indicatif supporte un prix de terrain d'environ ${fmt(bil.prixTerrain / 1000)} k€.`);
   return {
     verdict, synthese: phr.join(' '),

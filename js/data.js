@@ -115,6 +115,30 @@ export async function coursDeau(lon, lat, rayonM = 300) {
   return (fc.features || []).filter(f => f.properties.fictif !== true && f.geometry);
 }
 
+// ---------- Bâti existant sur la parcelle (BD TOPO) ----------
+export async function batiExistant(parcel) {
+  const [w, so, e, n] = turf.bbox(parcel);
+  const url = `https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&OUTPUTFORMAT=application/json&COUNT=200&SRSNAME=EPSG:4326&BBOX=${w - 0.0003},${so - 0.0003},${e + 0.0003},${n + 0.0003},urn:ogc:def:crs:OGC:1.3:CRS84`;
+  const fc = await getJSON(url);
+  const out = [];
+  for (const f of fc.features || []) {
+    let a = 0; try { const i = turf.intersect(turf.featureCollection([parcel, f])); a = i ? turf.area(i) : 0; } catch {}
+    if (a < 4) continue;
+    const q = f.properties, total = turf.area(f);
+    const niveaux = q.nombre_d_etages || (q.hauteur ? Math.max(1, Math.round(q.hauteur / 3)) : 1);
+    out.push({ f, surParcelle: a, part: a / total, hauteur: q.hauteur, niveaux, logements: q.nombre_de_logements, usage: q.usage_1, annee: q.date_d_apparition });
+  }
+  if (!out.length) return { batiments: [], emprise: 0, sdp: 0, logements: 0 };
+  const emprise = out.reduce((s, b) => s + b.surParcelle, 0);
+  return {
+    batiments: out, emprise,
+    sdp: out.reduce((s, b) => s + b.surParcelle * b.niveaux * 0.85, 0),
+    logements: out.reduce((s, b) => s + (b.part > 0.5 ? (b.logements || 0) : 0), 0),
+    niveauxMax: Math.max(...out.map(b => b.niveaux)), hauteurMax: Math.max(...out.map(b => b.hauteur || 0)),
+    usages: [...new Set(out.map(b => b.usage).filter(Boolean))],
+  };
+}
+
 // ---------- Relief : grille d'altitudes sur l'emprise de la parcelle ----------
 export async function reliefGrid(parcel, n = 12) {
   const [w, s, e, nn] = turf.bbox(parcel);
