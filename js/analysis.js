@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796191172';
+import { askClaude } from './rules.js?v=1796191244';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -147,8 +147,9 @@ export function localSynthese(constats, best, bil) {
   const bloq = constats.filter(c => c.gravite === 'bloquant'), maj = constats.filter(c => c.gravite === 'majeur');
   const verdict = bloq.length ? 'défavorable' : maj.length >= 3 ? 'difficile' : maj.length ? 'favorable sous conditions' : 'favorable';
   const phr = [];
-  if (best) phr.push(`On peut viser environ ${fmt(best.sdp)} m² de surface de plancher sur ${best.niveaux} niveaux.`);
   if (bloq.length) phr.push(`Point bloquant : ${bloq[0].titre.toLowerCase()}.`);
+  if (best && !bloq.length) phr.push(`On peut viser environ ${fmt(best.sdp)} m² de surface de plancher sur ${best.niveaux} niveaux.`);
+  else if (best) phr.push(`Si ce point était levé, la géométrie permettrait environ ${fmt(best.sdp)} m² de surface de plancher.`);
   if (maj.length) phr.push(`${maj.length} point(s) majeur(s) à traiter, dont : ${maj.slice(0, 2).map(m => m.titre.toLowerCase()).join(' ; ')}.`);
   if (bil?.prixTerrain > 0) phr.push(`Le bilan indicatif supporte un prix de terrain d'environ ${fmt(bil.prixTerrain / 1000)} k€.`);
   return {

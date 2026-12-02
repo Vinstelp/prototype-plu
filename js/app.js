@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796191172';
-import * as Geo from './geo.js?v=1796191172';
-import * as R from './rules.js?v=1796191172';
-import * as A from './analysis.js?v=1796191172';
-import { reportHTML } from './report.js?v=1796191172';
+import * as D from './data.js?v=1796191244';
+import * as Geo from './geo.js?v=1796191244';
+import * as R from './rules.js?v=1796191244';
+import * as A from './analysis.js?v=1796191244';
+import { reportHTML } from './report.js?v=1796191244';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -167,7 +167,8 @@ function recompute() {
   S.picks = Geo.pickScenarios(S.allScen, S.ter);
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
   S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre });
-  S.bilan = A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
+  S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
+  S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
   S.synth = A.localSynthese(S.constats, S.picks[0], S.bilan);
   drawScenario();
   render();
@@ -270,8 +271,8 @@ function vSynthese() {
   const ai = S.synthAI ? '<span class="tag">Analyse Claude</span>' : S.aiState === 'en-cours' ? '<span class="tag">Claude analyse…</span>' : '<span class="tag">Synthèse automatique</span>';
   return `
   <div class="card"><h2>Parcelle ${esc(p.section)} ${esc(p.numero)} · ${esc(p.nom_com)}${S.label ? ` · ${esc(S.label)}` : ''}</h2>
-    <div class="huge">${s ? `${fmt(s.sdp)} m²` : 'Non constructible en l\'état'}</div>
-    <div class="hint" style="margin-top:2px">${s ? `de surface de plancher possible, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s)` : ''}</div>
+    <div class="huge">${S.bloque ? `Zone ${esc(z.libelle)} : non constructible` : s ? `${fmt(s.sdp)} m²` : 'Non constructible en l\'état'}</div>
+    <div class="hint" style="margin-top:2px">${S.bloque ? `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'} : construction neuve en principe interdite.${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}` : s ? `de surface de plancher possible, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s)` : ''}</div>
     <p style="margin:10px 0 0"><span class="verdict ${vClass(syn.verdict)}">${esc(syn.verdict)}</span> ${ai}</p>
     <dl class="kv" style="margin-top:10px"><dt>Terrain</dt><dd>${fmt(S.parcelArea)} m²</dd>
     <dt>Zone</dt><dd>${z ? `${esc(z.libelle)} (${esc(S.gpu.docs[0]?.du_type || '')})` : S.gpu.rnu ? 'RNU' : '—'}</dd>

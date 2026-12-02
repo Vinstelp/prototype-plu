@@ -57,11 +57,13 @@ export async function pdfPages(url, onProgress) {
 // Pages qui concernent la zone (ex. "UCe1b" -> on cherche UCe1b, puis UCe1, puis UCe)
 export function zonePages(pages, label, max = 45) {
   const variants = [];
-  for (let l = label.length; l >= 2; l--) { const v = label.slice(0, l); if (!variants.includes(v)) variants.push(v); }
+  for (let l = label.length; l >= Math.min(2, label.length); l--) { const v = label.slice(0, l); if (!variants.includes(v)) variants.push(v); }
   // Les pages de sommaire citent toutes les zones : on les ignore
   const toc = pages.map(t => /sommaire|table des mati[eè]res/i.test(t) || (t.match(/\.{6,}|…{3,}/g) || []).length >= 4);
   for (const v of variants) {
-    const re = new RegExp(`(^|[^A-Za-z0-9])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z0-9]|$)`, 'g');
+    const ev = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // un code court (A, N, U) ne se cherche qu'après le mot « zone » ou « secteur »
+    const re = v.length < 2 ? new RegExp(`(?:[Zz]ones?|ZONES?|[Ss]ecteurs?|SECTEURS?)\\s+${ev}(?![A-Za-z0-9])`, 'g') : new RegExp(`(^|[^A-Za-z0-9])${ev}([^A-Za-z0-9]|$)`, 'g');
     const score = pages.map((t, i) => toc[i] ? 0 : (t.match(re) || []).length);
     if (score.reduce((a, b) => a + b, 0) < 3) continue;
     // groupes de pages proches (trous de 3 pages au plus), on garde le plus dense

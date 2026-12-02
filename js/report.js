@@ -1,5 +1,5 @@
 // Rapport imprimable (2 à 5 pages) : Découverte, Scan ou Pro
-import { SOURCES } from './data.js?v=1796191172';
+import { SOURCES } from './data.js?v=1796191244';
 
 export function reportHTML(S, level, img, h) {
   const { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY } = h;
@@ -17,7 +17,7 @@ export function reportHTML(S, level, img, h) {
   <div class="meta">${S.label ? esc(S.label) + ' · ' : ''}Référence ${esc(p.idu || '')} · Rapport ${lvlName} du ${date} · Analyse ${S.synthAI ? 'relue par Claude' : 'automatique'}</div>
 
   <h2>Réponse courte</h2>
-  <p><b>${s ? `Environ ${fmt(s.sdp)} m² de surface de plancher, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s).` : "Pas de construction possible en l'état avec les règles retenues."}</b>
+  <p><b>${S.bloque ? `Zone ${esc(z.libelle)} : construction neuve en principe interdite${s ? ` (calcul théorique : ${fmt(s.sdp)} m² si la zone s'ouvrait)` : ''}.` : s ? `Environ ${fmt(s.sdp)} m² de surface de plancher, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s).` : "Pas de construction possible en l'état avec les règles retenues."}</b>
   Avis : <b>${esc(syn.verdict)}</b>.</p>
   <p>${esc(syn.synthese)}</p>
   <table>
