@@ -1,11 +1,11 @@
-import * as D from './data.js?v=1796198147';
-import * as Geo from './geo.js?v=1796198147';
-import * as R from './rules.js?v=1796198147';
-import * as A from './analysis.js?v=1796198147';
-import * as RL from './relecture.js?v=1796198147';
-import { reportHTML } from './report.js?v=1796198147';
-import * as PA from './parti.js?v=1796198147';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796198147';
+import * as D from './data.js?v=1796198166';
+import * as Geo from './geo.js?v=1796198166';
+import * as R from './rules.js?v=1796198166';
+import * as A from './analysis.js?v=1796198166';
+import * as RL from './relecture.js?v=1796198166';
+import { reportHTML } from './report.js?v=1796198166';
+import * as PA from './parti.js?v=1796198166';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796198166';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

@@ -1,7 +1,7 @@
 // Planche de synthèse d'une page (paysage) : plan des contraintes, enveloppe 3D, scénarios, vigilance.
 // Tout est dessiné en SVG à partir des géométries, pour s'imprimer net sans dépendre de la carte.
-import { localFrame } from './geo.js?v=1796198147';
-import { refTexte } from './data.js?v=1796198147';
+import { localFrame } from './geo.js?v=1796198166';
+import { refTexte } from './data.js?v=1796198166';
 
 const C = { bleu: '#0e4c6e', ciel: '#9fd3ef', vert: '#7cbf7a', orange: '#e0752d', gris: '#8d939b', grisC: '#c9cdd2', eau: '#1f6fd1', rouge: '#c8371e' };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -17,7 +17,7 @@ export function plan(S, W, H, opts = {}) {
   const all = pr.flat(); const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
   const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 20);
-  const k = Math.min(W, H) * 0.62 / span;
+  const k = Math.min(W * 0.8 / Math.max(Math.max(...xs) - Math.min(...xs), 15), H * 0.72 / Math.max(Math.max(...ys) - Math.min(...ys), 15));
   const P = ([x, y]) => [W / 2 + (x - cx) * k, H / 2 - (y - cy) * k];
   const path = (rs) => rs.map(r => 'M' + r.map(p => P(p).map(v => v.toFixed(1)).join(',')).join('L') + 'Z').join('');
   const geomPath = g => path([...rings(g), ...holes(g)].map(r => r.map(toXY)));
@@ -166,7 +166,7 @@ export function plancheHTML(S) {
   // ce que le client doit nous transmettre, déduit des manques
   const tr = [];
   if (S.gpu?.cc) tr.push('Un extrait de la carte communale et les éventuelles prescriptions locales.');
-  if (risqueEau.length || S.ter?.pente >= 2) tr.push('Toute information sur le ruissellement : étude, zonage pluvial, préconisations.');
+  if (risqueEau.length || S.ter?.pente >= 2 || S.eau?.[0]?.dist <= 50) tr.push('Toute information sur le ruissellement : étude, zonage pluvial, préconisations.');
   if (/graphique|plan des hauteurs|défaut/i.test(S.rules.hauteurSource || '')) tr.push('La hauteur autorisée lue sur le plan des hauteurs du PLU (ou un certificat d\'urbanisme).');
   if (S.ter?.pente >= 4 || S.ter?.denivele >= 2) tr.push(`Un relevé topographique (pente de ${fmt(S.ter.pente, 1)} %, ${fmt(S.ter.denivele, 1)} m de dénivelé estimés).`);
   else tr.push('Un relevé de géomètre (limites, niveaux, réseaux) pour caler l\'implantation.');
