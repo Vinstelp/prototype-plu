@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796236154';
-import * as Geo from './geo.js?v=1796236154';
-import * as R from './rules.js?v=1796236154';
-import * as A from './analysis.js?v=1796236154';
-import * as RL from './relecture.js?v=1796236154';
-import { reportHTML, tableauBilans } from './report.js?v=1796236154';
-import * as PA from './parti.js?v=1796236154';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796236154';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796236154';
+import * as D from './data.js?v=1796236319';
+import * as Geo from './geo.js?v=1796236319';
+import * as R from './rules.js?v=1796236319';
+import * as A from './analysis.js?v=1796236319';
+import * as RL from './relecture.js?v=1796236319';
+import { reportHTML, tableauBilans } from './report.js?v=1796236319';
+import * as PA from './parti.js?v=1796236319';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796236319';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796236319';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -528,7 +528,7 @@ async function lancerAgent() {
     sess.agent = { statut: 'en cours', session: r.session };
     render();
     suivreAgent(sess);
-  } catch (e) { sess.agent = { statut: 'erreur', erreur: e.message }; render(); }
+  } catch (e) { sess.agent = { statut: 'erreur', erreur: /chemin non autoris|ANTHROPIC|LOGS/i.test(e.message) ? `L'agent n'est pas encore activé sur le relais (${e.message}).` : e.message }; render(); }
 }
 // Le rapport complet, tel que le client le recevrait, en texte (sans nom de client ni de société : il part au journal)
 function texteRapport(s) {
