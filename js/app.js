@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796210285';
-import * as Geo from './geo.js?v=1796210285';
-import * as R from './rules.js?v=1796210285';
-import * as A from './analysis.js?v=1796210285';
-import * as RL from './relecture.js?v=1796210285';
-import { reportHTML } from './report.js?v=1796210285';
-import * as PA from './parti.js?v=1796210285';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796210285';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796210285';
+import * as D from './data.js?v=1796210328';
+import * as Geo from './geo.js?v=1796210328';
+import * as R from './rules.js?v=1796210328';
+import * as A from './analysis.js?v=1796210328';
+import * as RL from './relecture.js?v=1796210328';
+import { reportHTML } from './report.js?v=1796210328';
+import * as PA from './parti.js?v=1796210328';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796210328';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796210328';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -469,7 +469,9 @@ function vSynthese() {
       const psmv = S.constats.some(c => c.psmv), occ = S.constats.some(c => c.occupe), defRegles = S.constats.some(c => c.fiabilite && c.gravite !== 'info');
       if (S.bloque) return `<div class="huge">${esc(nomZ)} : non constructible</div><div class="hint" style="margin-top:2px">Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'} : construction neuve en principe interdite.${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}</div>`;
       if (psmv && S.existant?.sdp) return `<div class="huge">Réhabilitation : ≈ ${fmt(S.existant.sdp)} m²</div><div class="hint" style="margin-top:2px">Immeuble existant en secteur sauvegardé : on part de l'existant (restauration, surélévation si le PSMV l'autorise).${s ? ` Le neuf (${fmt(s.sdp)} m²) n'est qu'un calcul théorique.` : ''}</div>`;
-      if (!s) return defRegles ? `<div class="huge">Volume non calculé</div><div class="hint" style="margin-top:2px">Les règles de la zone n'ont pas été lues : saisissez-les dans l'onglet Règles.</div>` : `<div class="huge">Non constructible en l'état</div>`;
+      if (!s && defRegles) return `<div class="huge">Volume non calculé</div><div class="hint" style="margin-top:2px">Les règles de la zone n'ont pas été lues : saisissez-les dans l'onglet Règles.</div>`;
+      if (!s && S.existant?.sdp > 0) return `<div class="huge">Existant : ≈ ${fmt(S.existant.sdp)} m²</div><div class="hint" style="margin-top:2px">Aucun bâtiment neuf ne tient avec les règles retenues (parcelle petite ou étroite) : le potentiel est dans l'existant (réhabilitation, surélévation).</div>`;
+      if (!s) return `<div class="huge">Non constructible en l'état</div>`;
       return `<div class="huge">${defRegles ? '≈ ' : ''}${fmt(s.sdp)} m²</div><div class="hint" style="margin-top:2px">de surface de plancher possible, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s)${defRegles ? ', sur des règles non lues : ordre de grandeur' : ''}${occ ? `. Terrain occupé (${S.existant?.logements ? S.existant.logements + ' logements' : fmt(S.existant?.sdp) + ' m² existants'}) : la maîtrise du foncier passe avant.` : ''}</div>`;
     })()}
     <p style="margin:10px 0 0"><span class="verdict ${vClass(syn.verdict)}">${esc(syn.verdict)}</span> ${ai}</p>
