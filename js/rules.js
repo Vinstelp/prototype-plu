@@ -58,19 +58,18 @@ export async function pdfPages(url, onProgress) {
 export function zonePages(pages, label, max = 45) {
   const variants = [];
   for (let l = label.length; l >= 2; l--) { const v = label.slice(0, l); if (!variants.includes(v)) variants.push(v); }
+  // Les pages de sommaire citent toutes les zones : on les ignore
+  const toc = pages.map(t => /sommaire|table des mati[eè]res/i.test(t) || (t.match(/\.{6,}|…{3,}/g) || []).length >= 4);
   for (const v of variants) {
     const re = new RegExp(`(^|[^A-Za-z0-9])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z0-9]|$)`, 'g');
-    const score = pages.map(t => (t.match(re) || []).length);
+    const score = pages.map((t, i) => toc[i] ? 0 : (t.match(re) || []).length);
     if (score.reduce((a, b) => a + b, 0) < 3) continue;
-    // fenêtre de pages consécutives la plus dense
-    let bestI = 0, bestS = -1; const W = Math.min(max, pages.length);
-    for (let i = 0; i + W <= pages.length; i++) {
-      let s = 0; for (let k = i; k < i + W; k++) s += score[k];
-      if (s > bestS) { bestS = s; bestI = i; }
-    }
-    // on resserre sur les pages qui citent la zone, plus 2 pages de marge
-    const idx = []; for (let k = bestI; k < bestI + W; k++) if (score[k]) idx.push(k);
-    const a = Math.max(0, idx[0] - 1), b = Math.min(pages.length - 1, idx[idx.length - 1] + 2);
+    // groupes de pages proches (trous de 3 pages au plus), on garde le plus dense
+    const groups = []; let g = null;
+    score.forEach((sc, i) => { if (!sc) return; if (g && i - g.b <= 3) { g.b = i; g.s += sc; } else groups.push(g = { a: i, b: i, s: sc }); });
+    const best = groups.sort((x, y) => y.s - x.s)[0];
+    if (best.s < 3) continue;
+    const a = Math.max(0, best.a - 1), b = Math.min(pages.length - 1, best.b + 2, a + max - 1);
     return { variante: v, debut: a + 1, fin: b + 1, texte: pages.slice(a, b + 1).map((t, k) => `\n[[page ${a + k + 1}]]\n${t}`).join('') };
   }
   return null;

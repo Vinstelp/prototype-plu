@@ -1,10 +1,10 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796191034';
+import { askClaude } from './rules.js?v=1796191172';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
-const fmt = n => Math.round(n).toLocaleString('fr-FR');
+const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
 
 export function analyse(ctx) {
   const out = [];
@@ -50,9 +50,9 @@ export function analyse(ctx) {
 
   // --- Agent relief ---
   if (ter) {
-    if (ter.pente >= 10) add('Relief', 'majeur', `Terrain en pente : ${ter.pente} %`, `${ter.denivele} m de dénivelé sur la parcelle, l'eau s'écoule vers ${ter.sensEauTexte}.`, 'RGE ALTI (IGN)', "Implanter les bâtiments parallèles aux courbes de niveau et utiliser la pente pour un parking semi-enterré côté aval.");
-    else if (ter.pente >= 4) add('Relief', 'mineur', `Pente modérée : ${ter.pente} %`, `${ter.denivele} m de dénivelé, l'eau s'écoule vers ${ter.sensEauTexte}.`, 'RGE ALTI (IGN)', "Prévoir la gestion des eaux pluviales à la parcelle côté aval.");
-    else add('Relief', 'info', `Terrain plat : ${ter.pente} %`, `${ter.denivele} m de dénivelé seulement.`, 'RGE ALTI (IGN)');
+    if (ter.pente >= 10) add('Relief', 'majeur', `Terrain en pente : ${fmt(ter.pente, 1)} %`, `${fmt(ter.denivele, 1)} m de dénivelé sur la parcelle, l'eau s'écoule vers ${ter.sensEauTexte}.`, 'RGE ALTI (IGN)', "Implanter les bâtiments parallèles aux courbes de niveau et utiliser la pente pour un parking semi-enterré côté aval.");
+    else if (ter.pente >= 4) add('Relief', 'mineur', `Pente modérée : ${fmt(ter.pente, 1)} %`, `${fmt(ter.denivele, 1)} m de dénivelé, l'eau s'écoule vers ${ter.sensEauTexte}.`, 'RGE ALTI (IGN)', "Prévoir la gestion des eaux pluviales à la parcelle côté aval.");
+    else add('Relief', 'info', `Terrain plat : ${fmt(ter.pente, 1)} %`, `${fmt(ter.denivele, 1)} m de dénivelé seulement.`, 'RGE ALTI (IGN)');
   }
 
   // --- Agent risques et sols ---
@@ -83,6 +83,14 @@ export function analyse(ctx) {
   if (best && rules.ces > 0) {
     const ratio = best.emprise / (parcelArea * rules.ces / 100);
     if (ratio < 0.6) add('Croisement', 'mineur', "L'emprise autorisée n'est pas atteinte", `Les reculs et la forme de la parcelle ne permettent d'utiliser que ${Math.round(ratio * 100)} % de l'emprise au sol autorisée.`, 'Moteur d\'implantation', "Vérifier si le règlement autorise une implantation sur limite séparative, ce qui libère de la surface.");
+  }
+  if (!best && parcelArea) {
+    const larg = ctx.perimetre ? 2 * parcelArea / ctx.perimetre : null;
+    const besoin = 2 * (rules.reculLimites || 0) + 6;
+    add('Implantation', 'bloquant', 'Aucun bâtiment ne tient dans la parcelle avec ces règles',
+      `${larg ? `La parcelle est étroite (largeur moyenne d'environ ${fmt(larg)} m) : ` : ''}une fois retirés les reculs de ${rules.reculVoie} m sur rue et ${rules.reculLimites} m sur les limites${rules.reculLimites ? `, il faut au moins ${besoin} m de large pour loger un bâtiment de 6 m` : ''}.`,
+      'Moteur d\'implantation, règles retenues',
+      "Vérifier dans le règlement si l'implantation sur limite séparative est permise (recul 0), ou envisager un regroupement avec la parcelle voisine.");
   }
   if (best) add('Synthèse', 'info', `Jusqu'à environ ${fmt(best.sdp)} m² de surface de plancher`, `${best.nbBlocs} bâtiment(s), ${best.niveaux} niveaux (R+${best.niveaux - 1}), ${fmt(best.emprise)} m² d'emprise au sol, ${Math.round(best.gap)} m entre bâtiments.`, 'Moteur d\'implantation, règles retenues');
 

@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796191034';
-import * as Geo from './geo.js?v=1796191034';
-import * as R from './rules.js?v=1796191034';
-import * as A from './analysis.js?v=1796191034';
-import { reportHTML } from './report.js?v=1796191034';
+import * as D from './data.js?v=1796191172';
+import * as Geo from './geo.js?v=1796191172';
+import * as R from './rules.js?v=1796191172';
+import * as A from './analysis.js?v=1796191172';
+import { reportHTML } from './report.js?v=1796191172';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -121,7 +121,7 @@ async function run(parcel, label) {
   const id = ++runId;
   const pt = turf.pointOnFeature(parcel).geometry;
   const [lon, lat] = pt.coordinates;
-  S = { parcel, label, pt, lon, lat, parcelArea: turf.area(parcel), rules: { ...R.DEFAULT_RULES }, rulesState: 'attente', bilanP: {}, synthAI: null, aiState: null, selIdx: 0, startedAt: new Date() };
+  S = { parcel, label, pt, lon, lat, parcelArea: turf.area(parcel), perimetre: turf.length(turf.polygonToLine(parcel), { units: 'meters' }), rules: { ...R.DEFAULT_RULES }, rulesState: 'attente', bilanP: {}, synthAI: null, aiState: null, selIdx: 0, startedAt: new Date() };
   $('#tabs').hidden = false;
   await mapReady; if (id !== runId) return;
   src('parcel').setData(parcel); ['zone', 'buildable', 'blocks', 'eau', 'flow'].forEach(s => src(s).setData(EMPTY));
@@ -166,7 +166,7 @@ function recompute() {
   S.allScen = Geo.scenarios(S.parcel, S.buildable, r, S.ter);
   S.picks = Geo.pickScenarios(S.allScen, S.ter);
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea });
+  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre });
   S.bilan = A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
   S.synth = A.localSynthese(S.constats, S.picks[0], S.bilan);
   drawScenario();
