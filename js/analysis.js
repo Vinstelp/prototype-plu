@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796225766';
+import { askClaude } from './rules.js?v=1796225859';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -21,7 +21,7 @@ export function analyse(ctx) {
   if (!gpu.docs.length && dc) {
     const spr = gpu.sup.some(x => /AC4/i.test(x.properties.suptype || ''));
     add('Règlement', 'majeur', `${dc.type || 'PLU'} en vigueur, mais la parcelle est hors de son zonage publié`,
-      `La commune a un ${dc.type || 'document'} en vigueur sur le Géoportail (${dc.nom}${dc.publication ? `, publié le ${dc.publication}` : ''}), mais aucune de ses zones ne couvre ce terrain. ${spr ? "Le terrain est dans un site patrimonial remarquable : il relève sans doute du plan de sauvegarde (PSMV) ou du plan de valorisation (PVAP), qui remplace le PLU dans ce périmètre." : "Le terrain est peut-être dans un secteur couvert par un autre document (plan de sauvegarde, ZAC) ou le zonage est incomplet."}`,
+      `La commune a un ${dc.type || 'document'} en vigueur sur le Géoportail (${dc.nom}${dc.publication ? `, publié le ${dc.publication}` : ''}), mais aucune de ses zones ne couvre ce terrain. ${(gpu.infos || []).some(i => /PSMV|plan de sauvegarde/i.test(i.properties.libelle || '')) ? "Le PLU signale ici un plan de sauvegarde et de mise en valeur (PSMV) : dans son périmètre, c'est lui qui remplace le PLU." : spr ? "Le terrain est dans un site patrimonial remarquable : il relève sans doute du plan de sauvegarde (PSMV) ou du plan de valorisation (PVAP), qui remplace le PLU dans ce périmètre." : "Le terrain est peut-être dans un secteur couvert par un autre document (plan de sauvegarde, ZAC) ou le zonage est incomplet."}`,
       "Géoportail de l'Urbanisme, document de la commune", spr ? "Demander le règlement du PSMV ou du PVAP en mairie ou à l'Architecte des Bâtiments de France." : "Demander en mairie quel règlement s'applique à cette parcelle.");
   }
   if (!gpu.docs.length && !dc) add('Règlement', gpu.rnu ? 'info' : 'majeur', gpu.rnu ? 'Commune au RNU' : "Pas de document d'urbanisme publié",
@@ -175,7 +175,7 @@ export function analyse(ctx) {
   if (ac1.length) add('Patrimoine', 'majeur', `Abords de monument historique : ${[...new Set(ac1.map(s => s.properties.nomsuplitt))].slice(0, 3).join(', ')}`,
     "Avis de l'Architecte des Bâtiments de France obligatoire : façades, matériaux et hauteurs peuvent être imposés, et le délai d'instruction est allongé.", 'Servitude AC1, Géoportail de l\'Urbanisme',
     "Consulter l'ABF en amont, sur esquisse, avant de figer le projet.");
-  const psmv = gpu.docs.some(d => /PSMV/i.test(d.du_type || '')) || /sauvegard|PSMV/i.test(`${gpu.details?.title || ''} ${long}`);
+  const psmv = gpu.docs.some(d => /PSMV/i.test(d.du_type || '')) || /sauvegard|PSMV/i.test(`${gpu.docs.length ? gpu.details?.title || '' : ''} ${long}`) || (gpu.infos || []).some(i => /PSMV|plan de sauvegarde/i.test(i.properties.libelle || '') && (() => { try { return !ctx.parcel || turf.booleanIntersects(ctx.parcel, i); } catch { return true; } })());
   if (types.has('AC4') || psmv) add('Patrimoine', 'majeur', psmv ? 'Secteur sauvegardé (plan de sauvegarde et de mise en valeur)' : 'Site patrimonial remarquable',
     `Accord de l'Architecte des Bâtiments de France obligatoire.${psmv ? " Dans un PSMV, chaque immeuble est classé sur le plan : un immeuble « à conserver » ne peut pas être démoli, seulement restauré." : ''}${[...new Set(sup('AC4').map(s => s.properties.nomsuplitt).filter(Boolean))].slice(0, 1).map(n => ` (${n})`).join('')}`, psmv ? 'PSMV, Géoportail de l\'urbanisme' : 'Servitude AC4',
     psmv ? "Lire la légende du PSMV pour cet immeuble : en général réhabilitation ou surélévation encadrée, pas de démolition." : "Prévoir un architecte habitué au secteur et une présentation à l'ABF sur esquisse.");

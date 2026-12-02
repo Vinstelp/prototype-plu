@@ -222,13 +222,22 @@ export function zonePages(pages, label, max = 45) {
 
 // ---------- Bande de constructibilité ----------
 export function lireBande(texte) {
-  const t = texte.replace(/\s+/g, ' ');
+  const t = texte.replace(/\s+/g, ' ').replace(/\s-\s/g, '-');
   const num = x => Number(x.replace(',', '.'));
-  const m = /bande\s+(?:de\s+constructibilit[ée]|constructible)(?:\s+(?:principale|renforc[ée]e))?[^.]{0,120}?(?:profondeur|de|à|:)\s+(?:de\s+)?(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t);
-  if (!m || num(m[1]) < 8 || num(m[1]) > 40) return null;
-  const hb = /(?:au-del[àa]|en dehors|hors)\s+(?:de\s+(?:la|cette)\s+)?bande[^.]{0,220}?hauteur[^.]{0,120}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t)
-    || /hauteur[^.]{0,160}?(?:au-del[àa]|en dehors|hors)\s+(?:de\s+(?:la|cette)\s+)?bande[^.]{0,120}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t)
-    || /(?:au-del[àa]|en dehors|hors)\s+(?:de\s+(?:la|cette)\s+)?bande[^.]{0,60}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t);
+  // « 17 m », « dix-sept (17) mètres »
+  const N = String.raw`(?:[a-zà-ü-]+(?:\s[a-zà-ü-]+){0,2}\s?\(\s?)?(\d{1,2}(?:[.,]\d+)?)\s?\)?\s?(?:m\b|mètres?)`;
+  const res = [
+    new RegExp(String.raw`bande\s+(?:de\s+constructibilit[ée]|constructible)(?:\s+(?:principale|renforc[ée]e))?[^.]{0,120}?(?:profondeur|de|à|:)\s+(?:de\s+)?` + N, 'gi'),
+    new RegExp(String.raw`(?:limites?\s+s[ée]paratives?|limite\s+lat[ée]rale\s+à\s+l.autre|ordre\s+continu|en\s+continuit[ée])[^.]{0,160}?profondeur\s+(?:maximum\s+|maximale\s+)?de\s+` + N, 'gi'),
+    new RegExp(String.raw`(?:autres\s+secteurs|dans\s+les\s+autres\s+cas)[^.]{0,40}?profondeur\s+(?:maximum\s+|maximale\s+)?de\s+` + N, 'gi'),
+  ];
+  const ms = res.flatMap(re => [...t.matchAll(re)]).filter(m => num(m[1]) >= 8 && num(m[1]) <= 40);
+  if (!ms.length) return null;
+  const m = ms.sort((a, b) => num(b[1]) - num(a[1]))[0]; // plusieurs profondeurs selon les secteurs : la plus courante est la plus large
+  const AU = String.raw`(?:au-del[àa]|en\s+dehors|hors)\s+(?:de\s+(?:la|cette)\s+)?(?:bande|profondeur)`;
+  const hb = new RegExp(AU + String.raw`[^.]{0,220}?hauteur[^.]{0,120}?(?<![\d,.])` + N, 'i').exec(t)
+    || new RegExp(String.raw`hauteur[^.]{0,160}?` + AU + String.raw`[^.]{0,120}?(?<![\d,.])` + N, 'i').exec(t)
+    || new RegExp(AU + String.raw`[^.]{0,60}?(?<![\d,.])` + N, 'i').exec(t);
   const ok = hb && num(hb[1]) >= 3 && num(hb[1]) <= 40 && num(hb[1]) !== num(m[1]);
   return { bande: num(m[1]), m, hb: ok ? hb : null, hauteurHorsBande: ok ? num(hb[1]) : null };
 }
