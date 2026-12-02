@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796209796';
+import { askClaude } from './rules.js?v=1796209893';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -80,7 +80,7 @@ export function analyse(ctx) {
 
   // Prescriptions graphiques : tout ce que le plan place sur la parcelle
   const libP = p => `${p.properties.libelle || ''} ${p.properties.txt || ''}`;
-  const remarq = gpu.prescriptions.filter(p => /patrimoin|remarquable|L\.?\s?151-1[89]|L\.?\s?123-1-5|à protéger|protégé|bâti.*intérêt/i.test(libP(p)) || (p.properties.typepsc === '07' && !/hauteur|emprise|p[ée]rim[eè]tre d.application/i.test(libP(p)))) && !/non prot[ée]g/i.test(libP(p));
+  const remarq = gpu.prescriptions.filter(p => (/patrimoin|remarquable|L\.?\s?151-1[89]|L\.?\s?123-1-5|à protéger|protégé|bâti.*intérêt/i.test(libP(p)) || (p.properties.typepsc === '07' && !/hauteur|emprise|p[ée]rim[eè]tre d.application/i.test(libP(p)))) && !/non prot[ée]g/i.test(libP(p)));
   if (remarq.length) add('Patrimoine', 'majeur', `Élément remarquable protégé par le PLU : ${[...new Set(remarq.map(p => p.properties.libelle))].join(', ')}`,
     "Le PLU protège un bâtiment, une façade, un mur, un arbre ou un ensemble paysager sur le terrain : démolition et transformation sont encadrées, souvent soumises à permis de démolir.",
     'PLU, prescription graphique (L.151-19 ou L.151-23)', "Repérer précisément l'élément sur le plan de zonage et bâtir le projet autour, ou démontrer son absence d'intérêt avant toute démolition.");
