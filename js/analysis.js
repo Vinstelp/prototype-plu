@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796228618';
+import { askClaude } from './rules.js?v=1796228784';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -415,7 +415,7 @@ export function lotissement(nbLots, parcelArea, prixDVF, p = {}) {
   const T = prixDVF?.terrains; if (!T || !nbLots || nbLots < 2) return null;
   const P = { ...DEFAULT_BILAN, ...Object.fromEntries(Object.entries(p).filter(([k, v]) => k in DEFAULT_BILAN && v != null)) };
   const surfLot = parcelArea * 0.85 / nbLots; // 15 % pour la voirie et les espaces communs
-  const prixLot = Math.min(T.median * surfLot, T.lot * 1.6); // borné : un grand lot ne se vend pas au prorata
+  const prixLot = T.lot * Math.sqrt(surfLot / T.surface); // le prix d'un lot suit mal sa surface : on l'ajuste à la racine
   const ca = nbLots * prixLot / 1.2 * 1.05; // TVA sur la marge, approchée
   const vrd = nbLots * P.vrdLot;
   const etudes = ca * 0.08; // géomètre, bureau d'études, permis d'aménager
@@ -423,6 +423,14 @@ export function lotissement(nbLots, parcelArea, prixDVF, p = {}) {
   const marge = ca * 0.10;
   const charge = ca - vrd - etudes - frais - marge;
   return { nbLots, surfLot, prixLot, ca, vrd, etudes, frais, marge, charge, prixTerrain: charge / (1 + P.fraisAcquisition / 100), ref: T };
+}
+
+// Quand rien n'est rentable, on dit pourquoi en une phrase
+export function lectureBilans(bilans, lot, dvf) {
+  const ok = (bilans || []).filter(b => b && b.prixTerrain > 0);
+  if (ok.length || (lot && lot.prixTerrain > 0) || !(bilans || []).some(Boolean)) return null;
+  const m = dvf?.maisons?.median, a = dvf?.appartements?.median;
+  return `Aucun montage ne dégage de charge foncière : les prix du secteur (${m ? `maisons anciennes ${fmt(m)} €/m²` : ''}${m && a ? ', ' : ''}${a ? `appartements ${fmt(a)} €/m²` : ''}) restent sous le coût d'une construction neuve. Ici, la valeur du terrain vient plutôt d'une vente à des particuliers qui font construire, ou de la réhabilitation de l'existant. Si un prix de vente neuf plus élevé est connu localement, saisissez-le dans les hypothèses.`;
 }
 
 // ---------- Orchestrateur IA et juge ----------

@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796228618';
-import * as Geo from './geo.js?v=1796228618';
-import * as R from './rules.js?v=1796228618';
-import * as A from './analysis.js?v=1796228618';
-import * as RL from './relecture.js?v=1796228618';
-import { reportHTML, tableauBilans } from './report.js?v=1796228618';
-import * as PA from './parti.js?v=1796228618';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796228618';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796228618';
+import * as D from './data.js?v=1796228784';
+import * as Geo from './geo.js?v=1796228784';
+import * as R from './rules.js?v=1796228784';
+import * as A from './analysis.js?v=1796228784';
+import * as RL from './relecture.js?v=1796228784';
+import { reportHTML, tableauBilans } from './report.js?v=1796228784';
+import * as PA from './parti.js?v=1796228784';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796228784';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796228784';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -730,6 +730,7 @@ function vBilan() {
       <tr class="tot"><td>Prix maximum du terrain (hors frais)</td><td>${b.alerte === 'non-rentable' ? 'non rentable à ce prix' : fmt(b.prixTerrain / 1000) + ' k€'}</td></tr>
     </table>${b.alerte && b.alerte !== 'non-rentable' ? `<p class="err">${b.alerte === 'improbable' ? 'Prix de terrain improbable au regard de la surface du terrain : les règles retenues surestiment sans doute le volume. Vérifiez l\'onglet Règles.' : 'Volume calculé sur des règles non lues : bilan à refaire avec les vraies règles.'}</p>` : ''}<p class="hint">Bilan indicatif, hors démolition et dépollution. Méthode du compte à rebours : chiffre d'affaires moins marge et coûts.</p></div>` : ''}
   ${(S.bilans || []).filter(Boolean).length > 1 ? `<div class="card"><h2>Scénarios comparés</h2><div style="overflow-x:auto">${tableauBilans(S, esc, fmt)}</div><p class="hint">Individuel groupé vendu en maisons, les autres scénarios en collectif. Cliquez un scénario dans l'onglet Implantation pour afficher son détail.</p></div>` : ''}
+  ${(t => t ? `<div class="card"><p class="err" style="margin:0">${esc(t)}</p></div>` : '')(A.lectureBilans(S.bilans, S.lotissement, S.dvf))}
   ${S.lotissement ? `<div class="card"><h2>Variante : vendre des lots à bâtir</h2>${lotHTML(S.lotissement)}</div>` : ''}
   ${b ? '' : '<div class="card"><p>Bilan impossible : pas de surface constructible ou pas de prix de référence. Saisissez un prix de vente ci-dessous.</p></div>'}
   <div class="card"><h2>Hypothèses</h2><div class="rules">${BILAN_FIELDS.map(([k, l]) => `<label for="b-${k}">${esc(l)}</label><input id="b-${k}" type="number" step="any" value="${esc(S.bilanP[k] ?? (k === 'prixNeufM2' ? (b?.prixNeuf ?? '') : A.DEFAULT_BILAN[k]))}" data-bilan="${k}">`).join('')}</div></div>`;

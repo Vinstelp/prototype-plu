@@ -1,9 +1,10 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796228618';
-import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796228618';
-import { axeTexte } from './parti.js?v=1796228618';
+import { SOURCES, refTexte } from './data.js?v=1796228784';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796228784';
+import { lectureBilans } from './analysis.js?v=1796228784';
+import { axeTexte } from './parti.js?v=1796228784';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -37,6 +38,7 @@ export function noteHTML(S, level, h) {
   const P = S.partiIA || S.parti || {};
   const ri = P.recoIdx >= 0 ? P.recoIdx : S.selIdx, reco = S.picks?.[ri];
   const pa = permisRecent(S);
+  const mois = t => { const m = /^(\d{4})-(\d{2})/.exec(t || ''); return m ? `${['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'][+m[2] - 1]} ${m[1]}` : (t || ''); };
   const nb = (p.numeros || [p.numero]).length;
   const rnu = ['cc', 'rnu'].includes(R.origine);
   const doc = S.gpu?.cc ? 'Carte communale, règles du RNU' : S.gpu?.rnu ? "Règlement national d'urbanisme (RNU)" : d?.title ? d.title.replace(/Plan Local d'Urbanisme/i, 'PLU').slice(0, 80) : (S.gpu?.docs?.[0]?.du_type || 'Document non trouvé');
@@ -47,7 +49,7 @@ export function noteHTML(S, level, h) {
   // 1. Urbanisme et gabarit
   const regle = rnu ? `hauteur ${fmt(R.hauteur, 1)} m à justifier par les voisins (R111-28), ${R.reculLimites ? `${fmt(R.reculLimites, 1)} m des limites (R111-17)` : 'implantation possible sur les limites (R111-17)'}, H ≤ L sur rue (R111-16)`
     : `hauteur ${fmt(R.hauteur, 1)} m, emprise ${R.ces ? R.ces + ' %' : 'non limitée'}, recul rue ${fmt(R.reculVoie, 1)} m, limites ${fmt(R.reculLimites, 1)} m`;
-  const urb = de(['Règlement', 'Implantation', 'Croisement'], 2);
+  const urb = de(['Règlement', 'Implantation'], 2, c => c.gravite !== 'info' && !/^(Règle nationale|Commune au RNU|Carte communale : secteur constructible)/.test(c.titre));
   const l1 = `${esc(doc)}${z?.libelle && !S.gpu?.rnu ? `, ${S.gpu?.cc ? 'secteur' : 'zone'} ${esc(z.libelle)}` : ''}. Gabarit retenu : ${esc(regle)}.${urb.length ? ' ' + titres(urb) + '.' : ''}`;
   // 2. Environnement et risques
   const env = de(['Eau', 'Risques', 'Relief', 'Nature'], 3);
@@ -56,8 +58,8 @@ export function noteHTML(S, level, h) {
   const pat = de(['Patrimoine', 'Servitudes'], 3, () => true);
   const l3 = pat.length ? titres(pat) + '.' : 'Aucune servitude patrimoniale ni monument protégé à proximité.';
   // 4. Autorisations
-  const hist = de(['Historique', 'Existant'], 2, c => c.gravite !== 'info' || c.domaine === 'Existant');
-  const l4 = `${pa ? `<b>${esc(pa.type)} n° ${esc(pa.numero || '')}</b> accordé le ${esc(pa.date)} : ${pa.logements || 1} logement(s), ${fmt(pa.surfHab)} m²${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain déclaré` : ''}.` : S.permis?.ici?.length ? `${S.permis.ici.length} autorisation(s) depuis 2013, la dernière : ${esc(S.permis.ici[0].type || '')} ${esc(S.permis.ici[0].nature.toLowerCase())} (${esc(S.permis.ici[0].etat)}, ${esc(S.permis.ici[0].date || '')}).` : S.permis?.erreur ? 'Base Sitadel indisponible au moment de l\'étude.' : 'Aucune autorisation enregistrée sur le terrain depuis 2013 (Sitadel).'}${hist.length ? ' ' + titres(hist) + '.' : ''}`;
+  const hist = de(['Historique', 'Existant'], 2);
+  const l4 = `${pa ? `<b>${esc(pa.type)} n° ${esc(pa.numero || '')}</b> accordé en ${esc(mois(pa.date))} : ${pa.logements || 1} logement(s), ${fmt(pa.surfHab)} m²${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain déclaré` : ''}.` : S.permis?.ici?.length ? `${S.permis.ici.length} autorisation(s) depuis 2013, la dernière : ${esc(S.permis.ici[0].type || '')} ${esc(S.permis.ici[0].nature.toLowerCase())} (${esc(S.permis.ici[0].etat)}, ${esc(mois(S.permis.ici[0].date))}).` : S.permis?.erreur ? 'Base Sitadel indisponible au moment de l\'étude.' : 'Aucune autorisation enregistrée sur le terrain depuis 2013 (Sitadel).'}${hist.length ? ' ' + titres(hist) + '.' : ''}`;
   // lecture volumétrique
   const sc = [];
   if (pa) sc.push(`<b>Permis accordé</b> : ${fmt(pa.surfHab)} m², la référence déjà acceptée par la commune.`);
@@ -67,7 +69,7 @@ export function noteHTML(S, level, h) {
   // priorités : parades des points forts, puis les vérifications de base
   const prio = [];
   if (pa) prio.push('Récupérer le plan de masse et les coupes du permis accordé.');
-  for (const c of tri(S.constats.filter(c => (c.gravite === 'bloquant' || c.gravite === 'majeur') && c.parade))) { const t = c.parade.split(/(?<=\.)\s/)[0]; if (!prio.includes(t)) prio.push(t); if (prio.length >= 4) break; }
+  for (const c of tri(S.constats.filter(c => (c.gravite === 'bloquant' || c.gravite === 'majeur') && c.parade && !(reco?.cle === 'maisons' && /parking|stationnement|sous-sol/i.test(c.titre + c.parade))))) { const t = c.parade.split(/(?<=\.)\s/)[0]; if (!prio.includes(t)) prio.push(t); if (prio.length >= 4) break; }
   prio.push('Faire vérifier les limites et la surface par un géomètre (le cadastre est indicatif).');
   if (S.ter?.pente >= 3 || eauCatnat(S).length) prio.push('Relevé topographique et repérage des écoulements sur place.');
   prio.push("Confirmer en mairie l'accès, la desserte et la capacité des réseaux (eau, assainissement, électricité).");
@@ -87,7 +89,7 @@ export function noteHTML(S, level, h) {
       <div><b>${nb}</b><span>parcelle${nb > 1 ? 's' : ''} étudiée${nb > 1 ? 's' : ''}</span></div>
       <div><b>${fmt(S.parcelArea)} m²</b><span>de terrain (cadastre)</span></div>
       <div><b>${reco ? fmt(reco.sdp) + ' m²' : '—'}</b><span>de plancher possible${reco ? ` (${reco.cle === 'maisons' ? `${reco.nbBlocs} maisons` : `R+${reco.niveaux - 1}`})` : ''}</span></div>
-      ${pa ? `<div><b>${fmt(pa.surfHab)} m²</b><span>au permis accordé (${esc(pa.date)})</span></div>` : `<div><b class="${verdictCls}">${esc(syn.verdict || '—')}</b><span>avis d'ensemble</span></div>`}
+      ${pa ? `<div><b>${fmt(pa.surfHab)} m²</b><span>au permis accordé (${esc(mois(pa.date))})</span></div>` : `<div><b class="${verdictCls}">${esc(syn.verdict || '—')}</b><span>avis d'ensemble</span></div>`}
     </div>
     <h3>Constats principaux</h3>
     <ul class="nt-c">
@@ -209,6 +211,7 @@ export function reportHTML(S, level, img, h) {
       ${b.alerte === 'improbable' ? '<p class="src">Prix de terrain improbable : les règles retenues surestiment sans doute le volume.</p>' : b.alerte === 'regles-defaut' ? '<p class="src">Volume calculé sur des règles non lues : ordre de grandeur.</p>' : ''}
       <p class="src">Indicatif, hors démolition, dépollution et fondations spéciales. Marché DVF à ${S.dvf?.rayon > 600 ? `${fmt(S.dvf.rayon / 1000, 1)} km (élargi faute de ventes à proximité)` : '600 m'}${S.dvf?.appartements ? ` : appartements anciens ${fmt(S.dvf.appartements.median)} €/m² (${S.dvf.appartements.n} ventes)` : ''}${S.dvf?.appartementsNeufs ? `, neuf ${fmt(S.dvf.appartementsNeufs.median)} €/m²` : ''}${S.dvf?.maisons ? `${S.dvf?.appartements ? ',' : ' :'} maisons ${fmt(S.dvf.maisons.median)} €/m² (${S.dvf.maisons.n} ventes)` : ''}.</p>
       ${(S.bilans || []).filter(Boolean).length > 1 ? `<h3>Bilan des scénarios comparés</h3>${tableauBilans(S, esc, fmt)}<p class="src">Individuel groupé vendu en maisons (stationnement sur la parcelle), les autres scénarios en collectif.</p>` : ''}
+      ${(t => t ? `<p class="rp-cle">${esc(t)}</p>` : '')(lectureBilans(S.bilans, S.lotissement, S.dvf))}
       ${S.lotissement ? `<h3>Variante : vendre des lots à bâtir</h3><table class="rp-t2">
         ${row(`${S.lotissement.nbLots} lots d'environ ${fmt(S.lotissement.surfLot)} m² (DVF terrains à bâtir : ${fmt(S.lotissement.ref.median)} €/m², ${S.lotissement.ref.n} ventes)`, `${k(S.lotissement.prixLot)} le lot`)}
         ${row('Chiffre d\'affaires HT', k(S.lotissement.ca))}
