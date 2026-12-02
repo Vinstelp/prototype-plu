@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796193630';
+import { askClaude } from './rules.js?v=1796194245';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -65,6 +65,15 @@ export function analyse(ctx) {
   if (cim && cim.dist <= Math.max(50, (rules.reculCimetiere || 0) + 5)) add('Voisinage', rules.reculCimetiere > 0 ? 'majeur' : 'mineur', `Cimetière à ${cim.dist} m`,
     rules.reculCimetiere > 0 ? `Le règlement impose un recul de ${rules.reculCimetiere} m le long du cimetière : cette bande est retirée de la surface constructible.` : "Certains PLU imposent un recul renforcé le long d'un cimetière (8 m ou plus au lieu de 3 m), et l'ABF ou la commune peuvent être vigilants sur les vues.",
     'BD TOPO (IGN)' + (rules.reculCimetiere > 0 ? ' + règlement' : ''), rules.reculCimetiere > 0 ? "Placer jardins, stationnement ou locaux techniques dans la bande de recul." : "Chercher « cimetière » dans le règlement et saisir le recul dans l'onglet Règles s'il existe.");
+
+  // Patrimoine protégé par le PLU chez les voisins (église, école, villa…)
+  for (const x of (ctx.patrimoine || []).filter(x => x.dist <= 150).slice(0, 3)) {
+    const nom = x.nom ? `${x.nom}` : (x.libelle || 'élément protégé');
+    add('Voisinage', x.dist <= 30 ? 'mineur' : 'info', `${nom} à ${x.dist} m : ${(x.libelle || 'patrimoine protégé').toLowerCase()} du PLU`,
+      `Le PLU protège ce bâtiment (article L.151-19). La protection porte sur lui seul : elle n'impose ni périmètre, ni recul, ni hauteur aux terrains voisins, contrairement à un monument historique. Elle pèse seulement sur l'insertion : la règle d'aspect extérieur permet de refuser un projet qui nuirait au caractère des lieux ou à une perspective sur ce bâtiment.`,
+      'PLU, prescription 07 (élément bâti remarquable) + BD TOPO',
+      x.dist <= 60 ? "Soigner la façade et les vues vers ce bâtiment dans le volet paysager du permis (photos d'insertion)." : '');
+  }
 
   // Historique des autorisations
   const P = ctx.permis;

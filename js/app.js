@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796193630';
-import * as Geo from './geo.js?v=1796193630';
-import * as R from './rules.js?v=1796193630';
-import * as A from './analysis.js?v=1796193630';
-import { reportHTML } from './report.js?v=1796193630';
+import * as D from './data.js?v=1796194245';
+import * as Geo from './geo.js?v=1796194245';
+import * as R from './rules.js?v=1796194245';
+import * as A from './analysis.js?v=1796194245';
+import { reportHTML } from './report.js?v=1796194245';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -130,15 +130,15 @@ async function run(parcel, label) {
   status('Collecte des données : urbanisme, risques, relief, cours d\'eau, prix…', 15);
   render();
   (label ? Promise.resolve(label) : D.reverse(lon, lat)).then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
-  const [gpu, neigh, risques, eau, grid, dvf, bati, cim] = await Promise.allSettled([
+  const [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
-    D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat), D.batiExistant(parcel), D.cimetieres(parcel),
+    D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat), D.batiExistant(parcel), D.cimetieres(parcel), D.patrimoineProche(parcel),
   ]);
   if (id !== runId) return;
   const v = r => r.status === 'fulfilled' ? r.value : null;
   S.gpu = v(gpu) || { docs: [], sup: [], prescriptions: [], infos: [], zone: null, errors: [gpu.reason?.message] };
-  S.zone = S.gpu.zone; S.neigh = v(neigh) || []; S.risques = v(risques) || {}; S.dvf = v(dvf); S.existant = v(bati); S.cimetieres = v(cim) || [];
-  S.errors = [gpu, neigh, risques, eau, grid, dvf, bati, cim].map((r, i) => r.status === 'rejected' ? `${['Urbanisme', 'Voisins', 'Risques', "Cours d'eau", 'Relief', 'Prix DVF', 'Bâti existant', 'Cimetières'][i]} : ${r.reason?.message}` : null).filter(Boolean);
+  S.zone = S.gpu.zone; S.neigh = v(neigh) || []; S.risques = v(risques) || {}; S.dvf = v(dvf); S.existant = v(bati); S.cimetieres = v(cim) || []; S.patrimoine = v(patr) || [];
+  S.errors = [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr].map((r, i) => r.status === 'rejected' ? `${['Urbanisme', 'Voisins', 'Risques', "Cours d'eau", 'Relief', 'Prix DVF', 'Bâti existant', 'Cimetières', 'Patrimoine voisin'][i]} : ${r.reason?.message}` : null).filter(Boolean);
   S.eau = (v(eau) || []).map(f => ({ f, nom: f.properties.cpx_toponyme_de_cours_d_eau || 'cours d\'eau sans nom', permanent: f.properties.persistance === 'Permanent', dist: Geo.distanceTo(parcel, f) })).filter(e => e.dist != null && e.dist <= 300);
   S.ter = Geo.terrain(v(grid), parcel);
   S.edges = Geo.classifyEdges(parcel, S.neigh);
@@ -179,7 +179,7 @@ function recompute() {
   S.allScen = Geo.scenarios(S.parcel, S.buildable, r, S.ter, S.voies);
   S.picks = Geo.pickScenarios(S.allScen, S.ter);
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, cimetieres: S.cimetieres, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges });
+  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
   S.synth = A.localSynthese(S.constats, S.picks[0], S.bilan, S.existant);
@@ -250,6 +250,7 @@ function dossier() {
     servitudes: [...new Set(S.gpu.sup.map(x => `${x.properties.suptype} ${x.properties.nomsuplitt || ''}`))],
     risques: S.risques,
     permis_deposes: S.permis?.ici?.map(x => ({ type: x.type, nature: x.nature, date: x.date, etat: x.etat, logements: x.logements, surface_m2: x.surfHab || x.surfLoc })),
+    patrimoine_voisin: S.patrimoine?.map(x => ({ nom: x.nom, protection: x.libelle, distance_m: x.dist })),
     cimetiere_proche: S.cimetieres?.[0] && { distance_m: S.cimetieres[0].dist },
     facade_en_face_m: S.voies?.map(v => v.L),
     bati_existant: S.existant && { emprise_m2: Math.round(S.existant.emprise), sdp_estimee_m2: Math.round(S.existant.sdp), niveaux: S.existant.niveauxMax, logements: S.existant.logements, usages: S.existant.usages },
@@ -360,6 +361,7 @@ function vContraintes() {
   ${vAnnexes()}
   <div class="card"><h2>Données brutes</h2><dl class="kv">
     <dt>Rue en face</dt><dd>${S.voies?.length ? S.voies.map(v => `côté de ${fmt(v.longueur)} m : ${v.L != null ? `façade d'en face à ${fmt(v.L, 1)} m` : "pas de bâtiment en face à moins de 50 m"}`).join(' ; ') : 'pas de côté sur rue'}</dd>
+    <dt>Patrimoine protégé (150 m)</dt><dd>${S.patrimoine?.length ? S.patrimoine.map(x => `${esc(x.nom || x.libelle)} à ${x.dist} m`).join(', ') : 'aucun'}</dd>
     <dt>Cimetière (150 m)</dt><dd>${S.cimetieres?.length ? S.cimetieres.map(c => `${esc(c.nom)} à ${c.dist} m`).join(', ') : 'aucun'}</dd>
     <dt>Bâti existant</dt><dd>${S.existant?.emprise ? S.existant.batiments.map(b => `${fmt(b.surParcelle)} m² au sol, ${b.niveaux} niv., ${b.hauteur ? fmt(b.hauteur, 1) + ' m' : 'hauteur ?'}${b.usage ? ', ' + esc(b.usage) : ''}`).join(' ; ') : 'aucun'}</dd>
     <dt>Côtés sur rue</dt><dd>${S.edges.filter(e => e.type === 'voie').length} sur ${S.edges.length}</dd>

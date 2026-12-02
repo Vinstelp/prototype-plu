@@ -157,6 +157,22 @@ export async function cimetieres(parcel) {
   }).filter(c => c.dist <= 150).sort((a, b) => a.dist - b.dist);
 }
 
+// ---------- Patrimoine protégé par le PLU autour de la parcelle (150 m), nommé grâce à la BD TOPO ----------
+export async function patrimoineProche(parcel) {
+  const zoneR = turf.buffer(parcel, 0.15, { units: 'kilometers' });
+  const fc = await apicarto('gpu/prescription-surf', zoneR.geometry).catch(() => ({ features: [] }));
+  const pat = (fc.features || []).filter(f => f.geometry && (f.properties.typepsc === '07' || /remarquable|patrimoin|L\.?\s?151-19/i.test(f.properties.libelle || '')) && !turf.booleanIntersects(parcel, f));
+  if (!pat.length) return [];
+  const [w, so, e, n] = turf.bbox(zoneR);
+  const zai = await getJSON(`https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:zone_d_activite_ou_d_interet&OUTPUTFORMAT=application/json&COUNT=300&SRSNAME=EPSG:4326&BBOX=${w},${so},${e},${n},urn:ogc:def:crs:OGC:1.3:CRS84`).catch(() => ({ features: [] }));
+  const ring = turf.polygonToLine(parcel); const rings = ring.type === 'FeatureCollection' ? ring.features : [ring];
+  return pat.map(f => {
+    let d = Infinity; for (const c of turf.coordAll(f)) for (const r of rings) d = Math.min(d, turf.pointToLineDistance(c, r, { units: 'meters' }));
+    const z = (zai.features || []).find(x => { try { return x.properties.toponyme && turf.booleanIntersects(x, f); } catch { return false; } });
+    return { f, libelle: f.properties.libelle, nom: z?.properties.toponyme || null, nature: z?.properties.nature || null, dist: Math.round(d) };
+  }).sort((a, b) => a.dist - b.dist);
+}
+
 // ---------- Autorisations d'urbanisme déposées (Sitadel, SDES, open data via l'API DiDo) ----------
 const DIDO = 'https://data.statistiques.developpement-durable.gouv.fr/dido/api/v1';
 const SITADEL = [

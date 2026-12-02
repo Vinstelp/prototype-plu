@@ -1,5 +1,5 @@
 // Rapport imprimable (2 à 5 pages) : Découverte, Scan ou Pro
-import { SOURCES } from './data.js?v=1796193630';
+import { SOURCES } from './data.js?v=1796194245';
 
 export function reportHTML(S, level, img, h) {
   const { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY } = h;
@@ -54,6 +54,7 @@ export function reportHTML(S, level, img, h) {
   <table>
     ${row('Côtés sur rue', `${S.edges.filter(e => e.type === 'voie').length} sur ${S.edges.length}`)}
     ${row('Cours d\'eau à moins de 300 m', S.eau.length ? S.eau.slice(0, 3).map(e => `${esc(e.nom)} à ${e.dist} m${e.permanent ? '' : ' (intermittent)'}`).join(', ') : 'aucun')}
+    ${row('Patrimoine protégé à moins de 150 m', S.patrimoine?.length ? S.patrimoine.map(x => `${esc(x.nom || x.libelle)} (${esc((x.libelle || '').toLowerCase())}) à ${x.dist} m`).join(', ') : 'aucun')}
     ${row('Servitudes', esc([...new Set(S.gpu.sup.map(x => `${(x.properties.suptype || '').toUpperCase()} ${x.properties.nomsuplitt || ''}`.trim()))].join(', ') || 'aucune'))}
     ${row('Prescriptions', esc([...new Set(S.gpu.prescriptions.map(x => x.properties.libelle || x.properties.txt))].join(', ') || 'aucune'))}
     ${S.risques?.rga ? row('Retrait-gonflement des argiles', esc(S.risques.rga.exposition || '—')) : ''}
