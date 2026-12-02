@@ -1,8 +1,8 @@
 // Rapport imprimable (2 à 5 pages) : Découverte, Scan ou Pro
-import { SOURCES } from './data.js?v=1796194245';
+import { SOURCES } from './data.js?v=1796194476';
 
 export function reportHTML(S, level, img, h) {
-  const { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY } = h;
+  const { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom } = h;
   const p = S.parcel.properties, z = S.zone?.properties, s = S.picks[S.selIdx];
   const syn = S.synthAI || S.synth, d = S.gpu.details;
   const scan = level !== 'decouverte', pro = level === 'pro';
@@ -89,6 +89,12 @@ export function reportHTML(S, level, img, h) {
   }
 
   html += `
+  <h2>Relecture : points de vigilance</h2>
+  ${(() => { const l = S.relIA ? S.relIA.doutes : (S.controles || []); const ann = (S.annexes || []).filter(a => a.extraits?.length);
+    return `${S.relIA ? `<p>${esc(S.relIA.resume)} <span class="src">(relecture Claude, confiance ${esc(S.relIA.confiance)})</span></p>` : '<p class="src">Contrôles de cohérence automatiques.</p>'}
+    ${l.length ? `<table><tr><th>Niveau</th><th>Point</th><th>Pourquoi</th><th>Source</th></tr>${l.map(d => `<tr><td>${esc(d.gravite)}</td><td><b>${esc(d.point)}</b>${d.a_faire ? `<br>${esc(d.a_faire)}` : ''}</td><td>${esc(d.pourquoi)}</td><td class="src">${esc(d.source)}</td></tr>`).join('')}</table>` : '<p>Aucune incohérence repérée.</p>'}
+    ${level !== 'decouverte' && ann.length ? `<p><b>Mentions dans les annexes du PLU :</b></p><ul class="src">${ann.map(a => a.extraits.map(x => `<li>${esc(annexeNom ? annexeNom(a.doc) : a.doc)}, p. ${x.page} (${esc(x.quoi)}) : « ${esc(x.texte.slice(0, 260))} »</li>`).join('')).join('')}</ul>` : ''}`; })()}
+
   <h2>Sources et limites</h2>
   <ul class="src">${Object.values(SOURCES).map(x => `<li>${esc(x.nom)} : ${esc(x.url)}</li>`).join('')}
     ${S.reglementUrl ? `<li>Règlement écrit : ${esc(S.reglementUrl)}</li>` : ''}

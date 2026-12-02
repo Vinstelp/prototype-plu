@@ -1,8 +1,9 @@
-import * as D from './data.js?v=1796194245';
-import * as Geo from './geo.js?v=1796194245';
-import * as R from './rules.js?v=1796194245';
-import * as A from './analysis.js?v=1796194245';
-import { reportHTML } from './report.js?v=1796194245';
+import * as D from './data.js?v=1796194476';
+import * as Geo from './geo.js?v=1796194476';
+import * as R from './rules.js?v=1796194476';
+import * as A from './analysis.js?v=1796194476';
+import * as RL from './relecture.js?v=1796194476';
+import { reportHTML } from './report.js?v=1796194476';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -183,6 +184,7 @@ function recompute() {
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
   S.synth = A.localSynthese(S.constats, S.picks[0], S.bilan, S.existant);
+  try { S.controles = RL.controles(S); } catch (e) { S.controles = [{ gravite: 'faible', point: 'Contrôles interrompus', pourquoi: e.message, source: 'Relecteur' }]; }
   drawScenario();
   render();
 }
@@ -234,8 +236,28 @@ async function finish() {
     if (id !== runId) return;
   }
   const secs = Math.round((new Date() - S.startedAt) / 1000);
-  status(`Analyse terminée en ${secs} s.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''}`);
+  status(`Analyse terminée en ${secs} s.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''} Relecture en cours…`);
   render();
+  await relire(id, key);
+  if (id !== runId) return;
+  status(`Analyse et relecture terminées en ${Math.round((new Date() - S.startedAt) / 1000)} s.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''}`);
+}
+
+// Agent relecteur : lit les annexes, puis (avec clé) fait relire tout le dossier par Claude
+async function relire(id, key) {
+  if (!S.annexes) {
+    S.relState = 'annexes'; render();
+    try { S.annexes = await RL.lireAnnexes(S, (i, n, f) => { if (id === runId) status(`Relecture : annexe ${i} sur ${n} (${esc(f)})…`, 95); }); }
+    catch (e) { S.annexes = []; }
+    if (id !== runId) return;
+  }
+  if (key && !S.relIA) {
+    S.relState = 'ia'; render(); status('Claude relit tout le dossier…', 97);
+    try { S.relIA = await RL.relecteurIA(key, dossier(), S.controles, S.annexes); }
+    catch (e) { S.relErr = e.message; }
+    if (id !== runId) return;
+  }
+  S.relState = 'ok'; render();
 }
 
 function dossier() {
@@ -308,10 +330,23 @@ function vSynthese() {
   </div>
   <div class="card"><h2>Synthèse</h2><p style="margin:0">${esc(syn.synthese)}</p></div>
   ${syn.conseils?.length ? `<div class="card"><h2>Conseils et parades</h2>${syn.conseils.slice(0, 8).map(c => `<div class="f info"><div class="t">${esc(c.conseil)}</div><div class="d">${esc(c.pourquoi)}</div><div class="s">${esc(c.source)}</div></div>`).join('')}</div>` : ''}
+  ${vRelecture()}
   <div class="card"><h2>Points principaux</h2>${S.constats.filter(c => c.gravite !== 'info').slice(0, 6).map(fItem).join('') || '<p class="empty">Aucun point bloquant ou majeur détecté.</p>'}</div>
   ${syn.verifications?.length ? `<div class="card"><h2>À vérifier</h2><ul class="l">${syn.verifications.map(v => `<li>${esc(v)}</li>`).join('')}</ul></div>` : ''}
   ${S.aiState === 'erreur' ? `<p class="err">Analyse Claude indisponible : ${esc(S.aiErr)}</p>` : ''}
   ${!apiKey() ? `<p class="hint">Astuce : ajoutez une clé Claude (bouton « Clé IA ») pour une lecture complète du règlement et des parades rédigées.</p>` : ''}`;
+}
+
+const GR = { fort: 'majeur', moyen: 'mineur', faible: 'info' };
+function vRelecture() {
+  const ia = S.relIA, ctrl = S.controles || [], ann = (S.annexes || []).filter(a => a.extraits?.length);
+  const liste = ia ? ia.doutes : ctrl;
+  const head = ia ? `<span class="tag">Relu par Claude · confiance ${esc(ia.confiance)}</span>` : `<span class="tag">Contrôles automatiques</span>`;
+  return `<div class="card"><h2>Relecture : ${liste.length ? `${liste.length} point(s) à vérifier` : 'aucune incohérence repérée'} ${head}</h2>
+    ${ia ? `<p style="margin:0 0 6px;font-size:14px">${esc(ia.resume)}</p>` : ''}
+    ${liste.map(d => `<div class="f ${GR[d.gravite] || 'mineur'}"><div class="t">${esc(d.point)}</div><div class="d">${esc(d.pourquoi)}</div>${d.a_faire ? `<div class="p">${esc(d.a_faire)}</div>` : ''}<div class="s">${esc(d.source)}</div></div>`).join('')}
+    ${ann.length ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:14px">Mentions trouvées dans les annexes du PLU (${ann.reduce((n, a) => n + a.extraits.length, 0)})</summary>${ann.map(a => a.extraits.map(x => `<div class="f info"><div class="t">${esc(x.quoi)} · ${esc(annexeNom(a.doc))}, p. ${x.page}</div><div class="d">« ${esc(x.texte)} »</div><div class="s"><a href="${esc(a.url)}" target="_blank" rel="noopener">Ouvrir l'annexe</a></div></div>`).join('')).join('')}</details>` : ''}
+    <p class="hint">${S.relState === 'annexes' ? 'Lecture des annexes en cours…' : S.relState === 'ia' ? 'Claude relit le dossier…' : `${(S.annexes || []).filter(a => a.lu).length} annexe(s) lue(s) sur ${(S.annexes || []).length}.`}${S.relErr ? ` Relecteur Claude indisponible : ${esc(S.relErr)}` : ''}${!apiKey() ? ' Avec une clé Claude, un relecteur IA croise aussi tout le dossier.' : ''}</p></div>`;
 }
 
 function rulesBadge() {
@@ -458,7 +493,7 @@ function bind() {
   $('#btnKey2')?.addEventListener('click', () => $('#btnKey').click());
   $('#btnPrint')?.addEventListener('click', () => {
     let img = null; try { img = map.getCanvas().toDataURL('image/jpeg', 0.85); } catch {}
-    $('#report').innerHTML = reportHTML(S, $('#lvl').value, img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY });
+    $('#report').innerHTML = reportHTML(S, $('#lvl').value, img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom });
     window.print();
   });
 }
