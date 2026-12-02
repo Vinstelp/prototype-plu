@@ -1,7 +1,7 @@
 // Planche de synthèse d'une page (paysage) : plan des contraintes, enveloppe 3D, scénarios, vigilance.
 // Tout est dessiné en SVG à partir des géométries, pour s'imprimer net sans dépendre de la carte.
-import { localFrame } from './geo.js?v=1796198274';
-import { refTexte } from './data.js?v=1796198274';
+import { localFrame } from './geo.js?v=1796198368';
+import { refTexte } from './data.js?v=1796198368';
 
 const C = { bleu: '#0e4c6e', ciel: '#9fd3ef', vert: '#7cbf7a', orange: '#e0752d', gris: '#8d939b', grisC: '#c9cdd2', eau: '#1f6fd1', rouge: '#c8371e' };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -149,7 +149,7 @@ export function plancheHTML(S) {
   const pa = permisRecent(S);
   if (pa) {
     const m = S.picks.find(x => x.cle === 'maisons'), b0 = m?.blocs?.[0];
-    sc.push({ t: `Permis accordé : ${fmt(pa.surfHab)} m²`, sous: `${pa.logements > 1 ? `${pa.logements} logements` : 'Maison individuelle'}, ${pa.type} du ${pa.date}${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain` : ''}`, svg: axo(S, b0 ? m.etages.filter(e => { try { return turf.booleanIntersects(turf.centroid(e.poly), turf.buffer(b0, 1, { units: 'meters' })); } catch { return false; } }) : [], 210, 120, { small: true }) });
+    sc.push({ t: `Permis accordé : ${fmt(pa.surfHab)} m²`, sous: `${pa.logements > 1 ? `${pa.logements} logements` : 'Maison individuelle'}, ${pa.type} du ${pa.date}${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain` : ''}`, svg: axo(S, b0 ? m.etages.filter((e, i) => e.base === 3 * i) : [], 210, 120, { small: true }) });
   }
   const ordre = [ri, S.picks.findIndex(x => x.cle === 'maisons'), ...S.picks.map((_, i) => i)].filter((i, k, a) => i >= 0 && a.indexOf(i) === k);
   for (const j of ordre) { if (sc.length >= 3) break; const s = S.picks[j];
