@@ -1,6 +1,6 @@
 // Agent relecteur : croise les résultats pour repérer les incohérences.
 // Sans clé : contrôles codés en dur + recherche dans les annexes PDF. Avec clé : Claude relit tout le dossier.
-import { askClaude, pdfPages } from './rules.js?v=1796194476';
+import { askClaude, pdfPages } from './rules.js?v=1796194534';
 
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
 const defaut = src => !src || /défaut/i.test(src);
@@ -74,7 +74,7 @@ export async function lireAnnexes(S, onProgress) {
     rue && { re: new RegExp(rue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*'), 'i'), quoi: 'la rue' },
     { re: new RegExp(`\\b${p.section.replace(/^0+/, '')}\\s*[-n°]*\\s*0*${parseInt(p.numero, 10)}\\b`), quoi: 'la parcelle' },
     S.zone && { re: new RegExp(`\\b${S.zone.properties.libelle}\\b`), quoi: 'la zone' },
-    ...(S.patrimoine || []).filter(x => x.nom).map(x => ({ re: new RegExp(x.nom.split(' ').slice(-2).join('\\s*'), 'i'), quoi: x.nom })),
+    ...(S.patrimoine || []).filter(x => x.nom).map(x => ({ re: new RegExp(x.nom.replace(/^(?:église|école( primaire| maternelle)?|chapelle|mairie)\s+/i, '').split(/[\s-]+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]*'), 'i'), quoi: x.nom })),
   ].filter(Boolean);
   const res = [];
   for (const [i, d] of docs.entries()) {

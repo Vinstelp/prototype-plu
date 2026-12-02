@@ -1,5 +1,5 @@
 // Rapport imprimable (2 à 5 pages) : Découverte, Scan ou Pro
-import { SOURCES } from './data.js?v=1796194476';
+import { SOURCES } from './data.js?v=1796194534';
 
 export function reportHTML(S, level, img, h) {
   const { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom } = h;
