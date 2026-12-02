@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796226656';
-import * as Geo from './geo.js?v=1796226656';
-import * as R from './rules.js?v=1796226656';
-import * as A from './analysis.js?v=1796226656';
-import * as RL from './relecture.js?v=1796226656';
-import { reportHTML } from './report.js?v=1796226656';
-import * as PA from './parti.js?v=1796226656';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796226656';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796226656';
+import * as D from './data.js?v=1796227560';
+import * as Geo from './geo.js?v=1796227560';
+import * as R from './rules.js?v=1796227560';
+import * as A from './analysis.js?v=1796227560';
+import * as RL from './relecture.js?v=1796227560';
+import { reportHTML } from './report.js?v=1796227560';
+import * as PA from './parti.js?v=1796227560';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796227560';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796227560';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -70,7 +70,21 @@ const toggle = (btn, layers, cb) => btn.onclick = () => { const on = !btn.classL
 toggle($('#b3d'), ['bati3d'], on => map.easeTo({ pitch: on ? 60 : 0, bearing: on ? -25 : 0, duration: 800 }));
 toggle($('#bGab'), ['buildable', 'buildable-line', 'blocks']);
 toggle($('#bEau'), ['eau', 'flow', 'flow-head']);
-map.on('click', e => { if (busyClick) return; if (S?.ajout) return ajouterParcelle(e.lngLat.lng, e.lngLat.lat); analyseAt(e.lngLat.lng, e.lngLat.lat, null); });
+map.on('click', e => { if (busyClick) return; if (S?.ajout) return ajouterParcelle(e.lngLat.lng, e.lngLat.lat); confirmerClic(e.lngLat.lng, e.lngLat.lat); });
+// Un clic sur la carte peut être involontaire : on montre la parcelle et on demande avant de lancer l'analyse (et la recherche web payante)
+const COUT_WEB = 'environ 0,05 à 0,08 $ de recherche web (Exa)';
+let clicMarque = null;
+async function confirmerClic(lon, lat) {
+  const n = ++clicId;
+  let p = null; try { p = await D.parcelAt(lon, lat); } catch {}
+  if (n !== clicId) return;
+  if (!p) { status('Aucune parcelle cadastrale ici (voirie ou domaine public ?).'); return; }
+  src('parcel').setData(p);
+  status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)} sélectionnée. Lancer l'analyse ? Elle déclenche ${COUT_WEB}. <button id="clicOk">Analyser cette parcelle</button> <button class="ghost" id="clicNon">Annuler</button>`);
+  $('#clicOk').onclick = () => { clicId++; run(p, null); };
+  $('#clicNon').onclick = () => { clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Sélection annulée : l\'analyse affichée est inchangée.' : 'Sélection annulée.'); };
+}
+let clicId = 0;
 let busyClick = false;
 
 // ---------------- Recherche ----------------
@@ -185,11 +199,11 @@ async function ajouterParcelle(lon, lat) {
     const nv = k >= 0 ? m.filter((_, i) => i !== k) : [...m, p];
     if (!nv.length) return;
     if (nv.some(x => x.properties.code_insee !== nv[0].properties.code_insee)) throw new Error('Parcelle dans une autre commune');
-    run(D.fusion(nv), S.label, nv); S.ajout = true;
+    run(D.fusion(nv), S.label, nv, { web: false }); S.ajout = true;
   } catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
 }
 
-async function run(parcel, label, membres) {
+async function run(parcel, label, membres, opts = {}) {
   const id = ++runId;
   const pt = turf.pointOnFeature(parcel).geometry;
   const [lon, lat] = pt.coordinates;
@@ -202,7 +216,8 @@ async function run(parcel, label, membres) {
   render();
   const labelP = label ? Promise.resolve(label) : D.reverse(lon, lat);
   S.labelP = labelP.catch(() => null);
-  lancerWeb(id);
+  S.webDiffere = opts.web === false; // ajout de parcelles : la recherche web attend « Terminer la sélection »
+  if (!S.webDiffere) lancerWeb(id);
   labelP.then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
   const [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr, large, etu, dens, nat] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
@@ -371,7 +386,7 @@ async function readReglement(force) {
 async function finish() {
   const id = runId;
   const key = apiKey();
-  lancerTrous(id);
+  if (!S.webDiffere) lancerTrous(id);
   if (key && S.webP && !S.web) { status('Recherche web en cours, Claude attend ses résultats…', 90); await Promise.race([S.webP, new Promise(r => setTimeout(r, 45000))]); if (id !== runId) return; }
   if (key && (!S.synthAI || !S.partiIA)) {
     S.aiState = 'en-cours'; render(); status('Claude relie les constats et raisonne l\'implantation…', 92);
@@ -696,7 +711,12 @@ function bind() {
   out.querySelectorAll('[data-scen]').forEach(b => b.onclick = () => { S.selIdx = +b.dataset.scen; S.selManuel = true; recompute(); });
   $('#btnRead')?.addEventListener('click', () => readReglement(false).then(() => {}));
   $('#btnKey2')?.addEventListener('click', () => $('#btnKey').click());
-  $('#btnAjout')?.addEventListener('click', () => { S.ajout = !S.ajout; render(); });
+  $('#btnAjout')?.addEventListener('click', () => {
+    S.ajout = !S.ajout;
+    // Fin de la sélection : la recherche web part une seule fois, sur le terrain complet
+    if (!S.ajout && S.webDiffere) { S.webDiffere = false; lancerWeb(runId); if (S.rulesState !== 'attente' && S.rulesState !== 'pdf') lancerTrous(runId); }
+    render();
+  });
   $('#btnApercu')?.addEventListener('click', async () => {
     await plancheCSS();
     $('#apercu').className = 'pl-apercu';
