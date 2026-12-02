@@ -8,7 +8,7 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="css/app.css?v=1796239169">
+<link rel="stylesheet" href="css/app.css?v=1796239308">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/@turf/turf@7.2.0/turf.min.js"></script>
 </head>
@@ -24,10 +24,9 @@
     <p class="sub">Une adresse, une référence cadastrale (ex. <b>69123 AB 62</b>) ou un clic sur la carte.</p>
     <form class="search" id="f" autocomplete="off">
       <input id="q" placeholder="20 rue de la République, Lyon" aria-label="Adresse ou parcelle">
-      <button value="simple">Analyser</button>
+      <button>Chercher</button>
       <ul id="sugg" hidden></ul>
     </form>
-    <div class="modes"><button type="submit" form="f" value="agent" id="btnAgentGo" class="icon">Analyser avec l'agent IA</button><span>vérifie tout le dossier aux sources et cherche au-delà</span></div>
     <div class="status" id="status">Sources : IGN, cadastre, Géoportail de l'Urbanisme, Géorisques, DVF.</div>
     <div class="progress" id="prog" hidden><i></i></div>
   </header>
@@ -56,6 +55,6 @@
   </div>
 </main>
 <div id="report"></div>
-<script type="module" src="js/app.js?v=1796239169"></script>
+<script type="module" src="js/app.js?v=1796239308"></script>
 </body>
 </html>

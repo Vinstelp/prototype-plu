@@ -53,6 +53,14 @@ const multiagent = verifId => ({
   subagents: { type: 'enabled', predefined_agents: [verifId, { type: 'self' }], inline_agents: { type: 'disabled' } },
   workflows: { type: 'disabled' },
 });
+// Banc d'essai : même agent, autre modèle ou autre niveau d'effort, pour une session (le plafond reste le même)
+const VARIANTES = {
+  'opus-high': { id: 'claude-opus-5-5', effort: 'high' },
+  'opus-xhigh': { id: 'claude-opus-5-5', effort: 'xhigh' },
+  'sonnet-high': { id: 'claude-sonnet-5-5', effort: 'high' },
+  'sonnet-xhigh': { id: 'claude-sonnet-5-5', effort: 'xhigh' },
+  'haiku-xhigh': { id: 'claude-haiku-5-5', effort: 'xhigh' },
+};
 const ENVIRONNEMENT = { name: 'prototype-plu', config: { type: 'cloud', networking: { type: 'unrestricted' } } };
 
 const enc = new TextEncoder();
@@ -153,6 +161,8 @@ export default {
     }
 
     if (env.TURNSTILE_SECRET && !await passValide(env.TURNSTILE_SECRET, req.headers.get('x-pass'))) return json({ error: 'laissez-passer manquant ou expiré' }, 401);
+    // Barrière minimale tant que Turnstile n'est pas configuré : seules les pages du site peuvent lancer un agent ou appeler Claude
+    if (!autorise && /^\/(agent|claude)\//.test(chemin)) return json({ error: 'origine non autorisée' }, 403);
 
     // ---- Recherche Exa ----
     if (chemin === '/search') {
@@ -194,14 +204,14 @@ export default {
 
     // ---- Agent vérificateur : démarrer un dossier ----
     if (chemin === '/agent/start') {
-      const { dossier, resume } = await req.json().catch(() => ({}));
+      const { dossier, resume, variante } = await req.json().catch(() => ({}));
       if (!dossier || JSON.stringify(dossier).length > 400000) return json({ error: 'dossier invalide' }, 400);
       if (!await quota(env, 'agent', +env.AGENT_MAX_PER_DAY || 20)) return json({ error: "quota journalier de l'agent atteint" }, 429);
       const cfg = await assurerAgent(env);
       const cents = String(Math.max(50, +env.AGENT_BUDGET_CENTS || 300));
       const s = await claude(env, '/v1/sessions', {
         method: 'POST', corps: {
-          agent: { type: 'agent', id: cfg.agent_id, version: cfg.version }, environment_id: cfg.env_id,
+          agent: VARIANTES[variante] ? { type: 'agent_with_overrides', id: cfg.agent_id, version: cfg.version, model: VARIANTES[variante] } : { type: 'agent', id: cfg.agent_id, version: cfg.version }, environment_id: cfg.env_id,
           title: String(resume?.titre || 'Dossier').slice(0, 120),
           budget: { type: 'limit', max_list_cost: { amount: cents, currency: 'USD' } },
           initial_events: [{ type: 'user.message', content: [{ type: 'text', text: `Voici le dossier produit par le site. Vérifie-le selon ta méthode.\n\n${JSON.stringify(dossier)}` }] }],
@@ -209,8 +219,19 @@ export default {
       });
       const cle = `log:${new Date().toISOString()}:${s.id}`;
       await env.LOGS.put(`sess:${s.id}`, cle);
-      await env.LOGS.put(cle, JSON.stringify({ type: 'agent', session: s.id, debut: new Date().toISOString(), agent_version: cfg.version, statut: 'en cours', resume: resume || null, dossier }));
-      return json({ session: s.id, budget_usd: +cents / 100 });
+      await env.LOGS.put(cle, JSON.stringify({ type: 'agent', session: s.id, debut: new Date().toISOString(), agent_version: cfg.version, variante: VARIANTES[variante] ? variante : 'opus (défaut)', statut: 'en cours', resume: resume || null, dossier }));
+      return json({ session: s.id, budget_usd: +cents / 100, variante: VARIANTES[variante] ? variante : null });
+    }
+
+    // ---- Agent : le journal complet d'une session (qui connaît l'identifiant de session y a accès ; pas de nom de client dedans) ----
+    if (chemin === '/agent/journal') {
+      const { session } = await req.json().catch(() => ({}));
+      if (!/^sesn_[A-Za-z0-9]+$/.test(session || '')) return json({ error: 'session invalide' }, 400);
+      const cle = await env.LOGS.get(`sess:${session}`);
+      if (!cle) return json({ error: 'session inconnue' }, 404);
+      const log = JSON.parse(await env.LOGS.get(cle) || '{}');
+      delete log.dossier;
+      return json(log);
     }
 
     // ---- Agent : où en est-il ? (le site interroge toutes les quelques secondes) ----
@@ -247,7 +268,7 @@ export default {
         const log = JSON.parse(await env.LOGS.get(cle) || '{}');
         if (log.statut !== 'en cours' && log.cout_usd == null && cout != null) { log.cout_usd = cout; await env.LOGS.put(cle, JSON.stringify(log)); }
         if (log.statut === 'en cours') {
-          Object.assign(log, { statut: resultat ? 'terminé' : stop === 'budget_reached' ? 'plafond atteint' : 'sans résultat', fin: new Date().toISOString(), cout_usd: cout, resultat, etapes: etapes.length, recherches: etapes.filter(e => /web/.test(e.outil)).map(e => e.quoi) });
+          Object.assign(log, { statut: resultat ? 'terminé' : stop === 'budget_reached' ? 'plafond atteint' : 'sans résultat', fin: new Date().toISOString(), cout_usd: cout, resultat, etapes: etapes.length, etapes_detail: etapes, recherches: etapes.filter(e => /web/.test(e.outil)).map(e => e.quoi), messages: messages.map(m => m.slice(0, 4000)), dernier_message: resultat ? null : messages[messages.length - 1]?.slice(0, 8000) });
           await env.LOGS.put(cle, JSON.stringify(log));
         }
       }

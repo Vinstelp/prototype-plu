@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796239169';
-import * as Geo from './geo.js?v=1796239169';
-import * as R from './rules.js?v=1796239169';
-import * as A from './analysis.js?v=1796239169';
-import * as RL from './relecture.js?v=1796239169';
-import { reportHTML, tableauBilans } from './report.js?v=1796239169';
-import * as PA from './parti.js?v=1796239169';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796239169';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796239169';
+import * as D from './data.js?v=1796239308';
+import * as Geo from './geo.js?v=1796239308';
+import * as R from './rules.js?v=1796239308';
+import * as A from './analysis.js?v=1796239308';
+import * as RL from './relecture.js?v=1796239308';
+import { reportHTML, tableauBilans } from './report.js?v=1796239308';
+import * as PA from './parti.js?v=1796239308';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796239308';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796239308';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -86,8 +86,10 @@ map.addControl(new RotationControl(), 'bottom-right');
     map.setBearing(map.getBearing() + d * 0.25);
   }, { passive: false, capture: true });
 }
-const src = id => map.getSource(id);
-const mapReady = new Promise(r => { const t = setInterval(() => { if (map.getSource('parcel')) { clearInterval(t); r(); } }, 50); });
+// Si la carte ne se charge pas (onglet en arrière-plan, réseau), l'analyse continue quand même : les dessins sont ignorés
+const SRC_VIDE = { setData() {} };
+const src = id => map.getSource(id) || SRC_VIDE;
+const mapReady = Promise.race([new Promise(r => { const t = setInterval(() => { if (map.getSource('parcel')) { clearInterval(t); r(); } }, 50); }), new Promise(r => setTimeout(r, 6000))]);
 document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-b]').forEach(x => x.classList.toggle('on', x === b));
   map.setLayoutProperty('plan', 'visibility', b.dataset.b === 'plan' ? 'visible' : 'none');
@@ -106,25 +108,22 @@ async function confirmerClic(lon, lat) {
   let p = null; try { p = await D.parcelAt(lon, lat); } catch {}
   if (n !== clicId) return;
   if (!p) { status('Aucune parcelle cadastrale ici (voirie ou domaine public ?).'); return; }
-  src('parcel').setData(p);
-  { const b = turf.bbox(p); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 }); } // zoom sur la parcelle, sans rien lancer
-  status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)} sélectionnée. <button id="clicOk">Analyser</button> <button id="clicAgent">Analyser avec l'agent IA</button> <button class="ghost" id="clicNon">Annuler</button><br><span style="font-size:12px">Analyser : ${COUT_WEB}. Avec l'agent : ${COUT_AGENT} de plus.</span>`);
-  $('#clicOk').onclick = () => { clicId++; run(p, null); };
-  $('#clicAgent').onclick = () => { clicId++; run(p, null, null, { agent: true }); };
-  $('#clicNon').onclick = () => { clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Sélection annulée : l\'analyse affichée est inchangée.' : 'Sélection annulée.'); };
+  const mode = await demander(p, n);
+  if (mode) run(p, null, null, { agent: mode === 'agent' });
 }
 let clicId = 0;
 let busyClick = false;
-// Confirmation avant toute analyse lancée depuis la recherche : on montre la parcelle et ce que ça coûte
-async function demander(p, agent) {
+// Parcelle trouvée (recherche ou clic) : on la montre, puis on propose les deux analyses avec leur coût. Rien ne part avant.
+// Renvoie 'simple', 'agent' ou null (annulé, ou remplacé par une autre sélection).
+async function demander(p, n = ++clicId) {
   await mapReady;
-  const n = ++clicId;
   src('parcel').setData(p);
   { const b = turf.bbox(p); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 }); }
-  status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)}. ${agent ? `Analyse avec l'agent IA : ${COUT_WEB}, plus ${COUT_AGENT}.` : `Analyse : ${COUT_WEB}.`} <button id="goOk">Lancer</button> <button class="ghost" id="goNon">Annuler</button>`);
+  status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)}.<div class="choix"><button id="goOk">Analyser</button><button id="goAgent">Analyser avec l'agent IA</button><button class="ghost" id="goNon">Annuler</button></div><span style="font-size:12px">Analyser : ${COUT_WEB}. Avec l'agent IA, qui vérifie tout le dossier aux sources et cherche au-delà : ${COUT_AGENT} de plus.</span>`);
   return new Promise(r => {
-    $('#goOk').onclick = () => { if (n === clicId) { clicId++; r(true); } else r(false); };
-    $('#goNon').onclick = () => { clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Annulé : l\'analyse affichée est inchangée.' : 'Annulé.'); r(false); };
+    const go = m => () => { if (n === clicId) { clicId++; r(m); } else r(null); };
+    $('#goOk').onclick = go('simple'); $('#goAgent').onclick = go('agent');
+    $('#goNon').onclick = () => { clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Annulé : l\'analyse affichée est inchangée.' : 'Annulé.'); r(null); };
   });
 }
 
@@ -158,10 +157,10 @@ $('#q').addEventListener('keydown', e => {
   if (e.key === 'Escape') sugg.hidden = true;
 });
 sugg.addEventListener('mousedown', e => { const li = e.target.closest('li'); if (li) pick(items[+li.dataset.i]); });
-function pick(f, tape, agent = false) {
+function pick(f, tape) {
   sugg.hidden = true; $('#q').value = f.properties.label;
   if (f.properties.type === 'municipality') return communeSeule(f);
-  analyseAt(...f.geometry.coordinates, f.properties.label, tape ? D.confianceAdresse(tape, f) : null, agent);
+  analyseAt(...f.geometry.coordinates, f.properties.label, tape ? D.confianceAdresse(tape, f) : null);
 }
 // Une commune seule ne désigne pas un terrain : on centre la carte et on demande de cliquer la parcelle
 function communeSeule(f) {
@@ -177,8 +176,7 @@ function candidats(v, fs, raisons) {
 }
 $('#f').addEventListener('submit', async e => {
   e.preventDefault(); sugg.hidden = true;
-  const agent = e.submitter?.value === 'agent';
-  const v = $('#q').value.trim(); if (!v) { status(agent ? 'Tapez d\'abord une adresse ou une référence cadastrale, ou cliquez la parcelle sur la carte.' : ''); return; }
+  const v = $('#q').value.trim(); if (!v) { status('Tapez une adresse ou une référence cadastrale, ou cliquez la parcelle sur la carte.'); return; }
   try {
     const ref = refParse(v);
     if (ref) {
@@ -187,14 +185,14 @@ $('#f').addEventListener('submit', async e => {
       const manque = ref.numeros.filter((n, i) => !ps[i]);
       if (manque.length) throw new Error(`Parcelle${manque.length > 1 ? 's' : ''} introuvable${manque.length > 1 ? 's' : ''} : section ${ref.section.replace(/^0+/, '')} n° ${manque.map(n => parseInt(n, 10)).join(', ')}`);
       const pf = D.fusion(ps);
-      if (!await demander(pf, agent)) return;
-      return run(pf, null, ps, { agent });
+      const mode = await demander(pf); if (!mode) return;
+      return run(pf, null, ps, { agent: mode === 'agent' });
     }
     const fs = await D.geocode(v, 6); if (!fs.length) throw new Error('Adresse introuvable');
     const c = D.confianceAdresse(v, fs[0]);
     if (c.commune && fs.filter(f => f.properties.type !== 'municipality').length === 0) return communeSeule(fs[0]);
     if (!c.sur || c.commune) return candidats(v, fs, c.raisons);
-    pick(fs[0], v, agent);
+    pick(fs[0], v);
   } catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
 });
 
@@ -206,14 +204,26 @@ function status(html, pct) {
   $('#prog').hidden = pct == null; if (pct != null) $('#prog i').style.width = `${pct}%`;
 }
 
+// Ligne d'état après l'analyse : ce qui tourne encore (recherche web, recherches ciblées, agent) est dit, pas caché
+function majStatut() {
+  if (!S || S.dureeAnalyse == null) return;
+  const nWeb = S.web ? (S.web.elements?.length || 0) + (S.web.recherches || []).reduce((n, r) => n + (r.resultats?.length || 0), 0) : 0;
+  const web = S.webDiffere ? 'Recherche web : lancée à la fin de la sélection.' : S.webEtat === 'ok' ? `Recherche web terminée${S.web?.duree ? ` en ${S.web.duree} s` : ''} (${nWeb} résultat${nWeb > 1 ? 's' : ''}).` : S.webEtat === 'erreur' ? `<span class="err">Recherche web indisponible${S.webErr ? ` (${esc(S.webErr)})` : ''}.</span>` : 'Recherche web en cours…';
+  const trous = (S.trous || []).some(x => x.etat === 'en-cours') ? ' Recherches ciblées en cours…' : '';
+  const A_ = S.agent;
+  const agent = !A_ ? '' : A_.resultat ? ` Agent IA : vérification terminée${A_.cout != null ? ` (${fmt(A_.cout, 2)} $)` : ''}.` : A_.erreur ? ' <span class="err">Agent IA : erreur.</span>' : ` Agent IA : vérification en cours${A_.nb ? ` (${A_.nb} étapes)` : ''}…`;
+  const enCours = /en cours/.test(web + trous + agent);
+  status(`Analyse terminée en ${S.dureeAnalyse} s.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''} ${web}${trous}${agent}`, enCours ? 98 : undefined);
+}
+
 // ---------------- Pipeline ----------------
-async function analyseAt(lon, lat, label, conf, agent = false) {
+async function analyseAt(lon, lat, label, conf) {
   status('Recherche de la parcelle…');
   try {
     const p = await D.parcelAt(lon, lat, label ? 40 : 0); if (!p) throw new Error('Aucune parcelle cadastrale ici (voirie ou domaine public ?)');
     const approx = !turf.booleanPointInPolygon([lon, lat], p);
-    if (!await demander(p, agent)) return;
-    const pr = run(p, label, null, { agent });
+    const mode = await demander(p); if (!mode) return;
+    const pr = run(p, label, null, { agent: mode === 'agent' });
     if (approx) S.approx = true;
     if (conf?.raisons?.length) S.adresseDoute = conf.raisons;
     await pr;
@@ -291,8 +301,8 @@ function lancerWeb(id) {
     lieu: `${l ? l + ', ' : ''}${(s0.membres?.length || 1) > 1 ? 'parcelles' : 'parcelle'} ${D.refTexte(p)}, commune de ${p.nom_com} (département ${p.code_dep})`,
     commune: p.nom_com, dep: p.code_dep,
   }, () => S === s0 ? S : null, t => { if (id === runId && S === s0) { S.webEtat = t; if (S.gpu) render(); } }))
-    .then(w => { if (S !== s0) return; S.web = w; S.webEtat = 'ok'; if (S.gpu) render(); },
-      e => { if (S !== s0) return; S.webEtat = 'erreur'; S.webErr = e.message; if (S.gpu) render(); });
+    .then(w => { if (S !== s0) return; S.web = w; S.webEtat = 'ok'; if (S.gpu) render(); majStatut(); },
+      e => { if (S !== s0) return; S.webEtat = 'erreur'; S.webErr = e.message; if (S.gpu) render(); majStatut(); });
 }
 
 // Partie non prédéfinie : ce que l'analyse n'a pas su établir part en recherche ciblée (Exa), sans IA
@@ -309,6 +319,7 @@ function lancerTrous(id) {
       // Le règlement officiel a été lu pour cette zone : une valeur qu'il ne donne pas n'est pas « inconnue », et le web (pages anciennes) ne la remplace pas
       const nr = S.zp ? null : reglesDuWeb(S.rules, S.trous.find(t => t.cle === 'regles'));
       if (nr) { S.rules = nr; S.synthAI = null; recompute(); } else render();
+      majStatut();
     });
 }
 
@@ -453,7 +464,8 @@ async function finish() {
   render();
   await relire(id, key);
   if (id !== runId) return;
-  status(`Analyse et relecture terminées en ${Math.round((new Date() - S.startedAt) / 1000)} s.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''}`);
+  S.dureeAnalyse = Math.round((new Date() - S.startedAt) / 1000);
+  majStatut();
   journaliser(S);
   if (S.avecAgent && !S.agent && !S.webDiffere) lancerAgent(true);
 }
@@ -527,11 +539,14 @@ async function lancerAgent() {
       lotissement: sess.lotissement && { lots: sess.lotissement.nbLots, surface_lot_m2: Math.round(sess.lotissement.surfLot), prix_lot: Math.round(sess.lotissement.prixLot), prix_terrain_max: Math.round(sess.lotissement.prixTerrain) },
       relecture_automatique: sess.relIA || sess.controles || null,
       rapport_complet: texteRapport(sess) };
-    const r = await relaisPost('/agent/start', { dossier: d, resume: resumeLog(sess) });
-    sess.agent = { statut: 'en cours', session: r.session };
-    render();
+    // ?variante=sonnet-xhigh (etc.) : banc d'essai des modèles, même dossier, même plafond
+    const variante = new URLSearchParams(location.search).get('variante') || undefined;
+    const r = await relaisPost('/agent/start', { dossier: d, resume: resumeLog(sess), variante });
+    sess.agent = { statut: 'en cours', session: r.session, variante: r.variante };
+    window.__agentSession = r.session;
+    render(); majStatut();
     suivreAgent(sess);
-  } catch (e) { sess.agent = { statut: 'erreur', erreur: /chemin non autoris|ANTHROPIC|LOGS/i.test(e.message) ? `L'agent n'est pas encore activé sur le relais (${e.message}).` : e.message }; render(); }
+  } catch (e) { sess.agent = { statut: 'erreur', erreur: /chemin non autoris|ANTHROPIC|LOGS/i.test(e.message) ? `L'agent n'est pas encore activé sur le relais (${e.message}).` : e.message }; render(); majStatut(); }
 }
 // Le rapport complet, tel que le client le recevrait, en texte (sans nom de client ni de société : il part au journal)
 function texteRapport(s) {
@@ -550,7 +565,7 @@ async function suivreAgent(sess) {
       const j = await relaisPost('/agent/poll', { session: sess.agent.session });
       Object.assign(sess.agent, { statut: j.statut, etapes: j.etapes, nb: j.nb_etapes, cout: j.cout_usd, resultat: j.resultat, dernier: j.dernier_message });
     } catch (e) { sess.agent.erreurPoll = e.message; }
-    if (S === sess) render();
+    if (S === sess) { render(); majStatut(); }
     if (sess.agent.statut !== 'en cours') return;
   }
 }
