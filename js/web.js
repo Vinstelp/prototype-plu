@@ -1,7 +1,7 @@
 // Recherche web (Exa) : une passe « deep » large sur l'adresse, puis 2 à 4 recherches ciblées
 // sur ce qu'elle signale et sur ce que le site a repéré. Exa refuse les appels directs depuis un
 // navigateur (CORS) : on passe par un relais (Cloudflare Worker, voir worker/exa-relais.js).
-// La clé Exa reste dans ce navigateur et n'est envoyée qu'au relais, qui la transmet à api.exa.ai.
+// La clé Exa est un secret du relais ; une clé saisie dans le navigateur, si présente, la remplace.
 
 const CATS = ['urbanisme', 'risque naturel', 'patrimoine', 'servitude', 'projet public', 'réseaux et accès', 'norme', 'permis', 'presse locale', 'autre'];
 const SCHEMA = {
@@ -29,7 +29,7 @@ const SYSTEME = "Réponds en français. N'utilise que ce que disent les pages, c
 async function appel(cfg, chemin, corps) {
   let r;
   try {
-    r = await fetch(cfg.relais.replace(/\/+$/, '') + chemin, { method: 'POST', headers: { 'content-type': 'application/json', 'x-exa-key': cfg.cle }, body: JSON.stringify(corps) });
+    r = await fetch(cfg.relais.replace(/\/+$/, '') + chemin, { method: 'POST', headers: { 'content-type': 'application/json', ...(cfg.cle ? { 'x-exa-key': cfg.cle } : {}) }, body: JSON.stringify(corps) });
   } catch (e) { throw new Error('relais injoignable (adresse du relais ou réseau)'); }
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 || r.status === 403) throw new Error(j.error || 'clé Exa refusée');

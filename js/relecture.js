@@ -1,6 +1,6 @@
 // Agent relecteur : croise les résultats pour repérer les incohérences.
 // Sans clé : contrôles codés en dur + recherche dans les annexes PDF. Avec clé : Claude relit tout le dossier.
-import { askClaude, pdfPages } from './rules.js?v=1796201078';
+import { askClaude, pdfPages } from './rules.js?v=1796202440';
 
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
 const defaut = src => !src || /défaut/i.test(src);

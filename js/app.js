@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796201078';
-import * as Geo from './geo.js?v=1796201078';
-import * as R from './rules.js?v=1796201078';
-import * as A from './analysis.js?v=1796201078';
-import * as RL from './relecture.js?v=1796201078';
-import { reportHTML } from './report.js?v=1796201078';
-import * as PA from './parti.js?v=1796201078';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796201078';
-import { rechercheWeb } from './web.js?v=1796201078';
+import * as D from './data.js?v=1796202440';
+import * as Geo from './geo.js?v=1796202440';
+import * as R from './rules.js?v=1796202440';
+import * as A from './analysis.js?v=1796202440';
+import * as RL from './relecture.js?v=1796202440';
+import { reportHTML } from './report.js?v=1796202440';
+import * as PA from './parti.js?v=1796202440';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796202440';
+import { rechercheWeb } from './web.js?v=1796202440';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -14,7 +14,10 @@ export const fmt = (n, d = 0) => n == null || isNaN(n) ? '—' : Number(n).toLoc
 const out = $('#out');
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
 const apiKey = () => store.get('claudeKey');
-const exaCfg = () => { const cle = store.get('exaKey'), relais = store.get('exaRelais'); return cle && relais ? { cle, relais } : null; };
+// Relais Exa du site : la clé Exa y est stockée en secret (EXA_API_KEY), la recherche web marche pour tout le monde.
+// Une clé ou un relais saisis dans la fenêtre des clés remplacent ceux du site.
+const RELAIS_EXA = 'https://exa-relais.vincent-ducastel-pro.workers.dev';
+const exaCfg = () => ({ cle: store.get('exaKey') || '', relais: store.get('exaRelais') || RELAIS_EXA });
 
 let S = null; // état de l'analyse en cours
 let tab = 'synthese';
@@ -119,16 +122,15 @@ $('#f').addEventListener('submit', async e => {
 
 // ---------------- Clé Claude ----------------
 const dlg = $('#dlgKey');
-const keyLabel = () => { $('#btnKey').textContent = (apiKey() ? 'IA : activée' : 'Clé IA') + (exaCfg() ? ' · web' : ''); };
+const keyLabel = () => { $('#btnKey').textContent = apiKey() ? 'IA : activée' : 'Clé IA'; };
 keyLabel();
 $('#btnKey').onclick = () => { $('#keyIn').value = apiKey() || ''; $('#exaIn').value = store.get('exaKey') || ''; $('#relaisIn').value = store.get('exaRelais') || ''; dlg.showModal(); };
 $('#keyCancel').onclick = () => dlg.close();
 $('#keyDel').onclick = () => { ['claudeKey', 'exaKey', 'exaRelais'].forEach(k => store.set(k, null)); keyLabel(); dlg.close(); };
 $('#keySave').onclick = () => {
-  const v = $('#keyIn').value.trim(), avantWeb = exaCfg();
+  const v = $('#keyIn').value.trim();
   store.set('claudeKey', v || null); store.set('exaKey', $('#exaIn').value.trim() || null); store.set('exaRelais', $('#relaisIn').value.trim() || null);
   keyLabel(); dlg.close();
-  if (S && exaCfg() && !avantWeb) lancerWeb(runId);
   if (S && v) { readReglement(true); }
 };
 
@@ -441,7 +443,6 @@ function vRelecture() {
 }
 
 function vWeb() {
-  if (!exaCfg() && !S.web) return `<div class="card"><h2>Recherche web</h2><p class="hint" style="margin:0">Avec une clé Exa et l'adresse de votre relais (bouton « Clé IA »), l'outil cherche aussi sur le web ce qui touche cette adresse : presse locale, études, projets de la commune, délibérations.</p></div>`;
   const w = S.web;
   if (!w) return `<div class="card"><h2>Recherche web</h2><p class="${S.webEtat === 'erreur' ? 'err' : 'load'}" style="margin:0">${S.webEtat === 'erreur' ? `Recherche web indisponible : ${esc(S.webErr)}` : esc(S.webEtat || 'Recherche web…')}</p></div>`;
   const lien = u => { try { return `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(new URL(u).hostname.replace(/^www\./, ''))}</a>`; } catch { return esc(u); } };
