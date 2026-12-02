@@ -155,18 +155,22 @@ async function pdfjs() {
 export async function pdfPages(url, onProgress, delaiMs = 90000) {
   const lib = await pdfjs();
   const task = lib.getDocument({ url, disableAutoFetch: false, isEvalSupported: false });
-  let fini = false;
-  const minuterie = setTimeout(() => { if (!fini) task.destroy(); }, delaiMs);
-  try { return await lirePages(await task.promise, onProgress, () => fini); }
-  catch (e) { throw fini ? e : new Error(`le PDF ne répond pas (${Math.round(delaiMs / 1000)} s) ou est illisible`); }
-  finally { fini = true; clearTimeout(minuterie); }
+  const fin = Date.now() + delaiMs;
+  // Le délai couvre aussi la lecture des pages : un document détruit en cours de lecture ne répond plus jamais
+  const delai = new Promise((_, rej) => setTimeout(() => rej(new Error(`le PDF ne répond pas (${Math.round(delaiMs / 1000)} s) ou est illisible`)), delaiMs));
+  delai.catch(() => {});
+  try { return await Promise.race([lirePages(task.promise, onProgress, () => Date.now() > fin), delai]); }
+  finally { try { task.destroy(); } catch {} }
 }
-async function lirePages(doc, onProgress) {
+async function lirePages(docP, onProgress, expire) {
+  const doc = await docP;
   const pages = [];
   for (let i = 1; i <= doc.numPages; i++) {
+    if (expire()) throw new Error('lecture du PDF trop longue');
     const p = await doc.getPage(i);
     const tc = await p.getTextContent();
     pages.push(tc.items.map(it => it.str + (it.hasEOL ? '\n' : ' ')).join('').replace(/[ \t]+/g, ' '));
+    p.cleanup?.();
     if (i % 10 === 0) onProgress?.(i, doc.numPages);
   }
   return pages;
