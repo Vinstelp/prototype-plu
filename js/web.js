@@ -1,4 +1,4 @@
-import { lireBande } from './rules.js?v=1796226373';
+import { lireBande } from './rules.js?v=1796226656';
 // Recherche web (Exa) : une passe « deep » large sur l'adresse, puis 2 à 4 recherches ciblées
 // sur ce qu'elle signale et sur ce que le site a repéré. Exa refuse les appels directs depuis un
 // navigateur (CORS) : on passe par un relais (Cloudflare Worker, voir worker/exa-relais.js).
@@ -215,7 +215,7 @@ export function reglesDuWeb(rules, trou) {
   put('stationnement', o.stationnement_par_logement, 0, 4); put('logementSocial', o.logement_social_pct, 0, 100);
   // Bande principale citée par le web : la hauteur trouvée ne vaut que dans la bande
   const bd = !r.bande && lireBande(o.resume || '');
-  if (bd) { r.bande = bd.bande; r.bandeSource = src; if (bd.hb) { r.hauteurHorsBande = bd.hauteurHorsBande; r.hauteurHorsBandeSource = src; } n++; }
+  if (bd) { r.bande = bd.bande; r.bandeSource = bd.profondeurSupposee ? `Bande citée sans sa profondeur : 20 m retenus (valeur courante, à vérifier). ${src}` : src; if (bd.hb) { r.hauteurHorsBande = bd.hauteurHorsBande; r.hauteurHorsBandeSource = src; } n++; }
   if (o.logements_autorises === 'non') (r.notes = [...(r.notes || [])]).push(`D'après le web, la zone n'autorise pas les logements (${(o.resume || '').slice(0, 80)}) : à vérifier.`);
   return n || o.logements_autorises === 'non' ? r : null;
 }

@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796226373';
+import { askClaude } from './rules.js?v=1796226656';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -63,7 +63,7 @@ export function analyse(ctx) {
   }
   // Bande de constructibilité lue dans le règlement ou sur le web
   if (rules.bande > 0) add('Règlement', 'mineur', `Bande de constructibilité de ${fmt(rules.bande, 1)} m depuis la rue`,
-    `Dans la bande, on bâtit en ordre continu${rules.hauteurHorsBande ? ` ; au-delà, la hauteur tombe à ${fmt(rules.hauteurHorsBande, 1)} m` : ' ; au-delà, des règles plus strictes s\'appliquent'}. Le volume calculé en tient compte.`,
+    `Dans la bande, on bâtit en ordre continu${rules.hauteurHorsBande ? ` ; au-delà, la hauteur tombe à ${fmt(rules.hauteurHorsBande, 1)} m` : ' ; au-delà, des règles plus strictes s\'appliquent'}. ${/sans sa profondeur/.test(rules.bandeSource || '') ? ' Profondeur non trouvée : 20 m retenus, à vérifier.' : ''} Le volume calculé en tient compte.`,
     rules.bandeSource || 'Règlement', "Concentrer la hauteur sur rue et garder les cœurs d'îlot bas.");
   // Trou comblé par la recherche web : la zone n'admet pas de logements nouveaux
   const trR = (ctx.trous || []).find(t => t.cle === 'regles' && t.reponse?.zone_trouvee);

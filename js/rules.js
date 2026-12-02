@@ -236,14 +236,18 @@ export function lireBande(texte) {
     new RegExp(String.raw`(?:autres\s+secteurs|dans\s+les\s+autres\s+cas)[^.]{0,40}?profondeur\s+(?:maximum\s+|maximale\s+)?de\s+` + N, 'gi'),
   ];
   const ms = res.flatMap(re => [...t.matchAll(re)]).filter(m => num(m[1]) >= 8 && num(m[1]) <= 40);
-  if (!ms.length) return null;
-  const m = ms.sort((a, b) => num(b[1]) - num(a[1]))[0]; // plusieurs profondeurs selon les secteurs : la plus courante est la plus large
+  // Bande citée sans sa profondeur (« 29 m dans la bande de constructibilité principale, 17 m au-delà ») : 20 m, valeur courante, à vérifier
+  const sansProf = !ms.length && /bande\s+(?:de\s+constructibilit[ée]|constructible)/i.exec(t);
+  if (!ms.length && !sansProf) return null;
+  const m = sansProf ? Object.assign([sansProf[0], '20'], { index: sansProf.index }) : ms.sort((a, b) => num(b[1]) - num(a[1]))[0]; // plusieurs profondeurs selon les secteurs : la plus courante est la plus large
   const AU = String.raw`(?:au-del[àa]|en\s+dehors|hors)\s+(?:de\s+(?:la|cette)\s+)?(?:bande|profondeur)`;
   const hb = new RegExp(AU + String.raw`[^.]{0,220}?hauteur[^.]{0,120}?(?<![\d,.])` + N, 'i').exec(t)
     || new RegExp(String.raw`hauteur[^.]{0,160}?` + AU + String.raw`[^.]{0,120}?(?<![\d,.])` + N, 'i').exec(t)
-    || new RegExp(AU + String.raw`[^.]{0,60}?(?<![\d,.])` + N, 'i').exec(t);
+    || new RegExp(AU + String.raw`[^.]{0,60}?(?<![\d,.])` + N, 'i').exec(t)
+    || new RegExp(String.raw`bande\s+(?:de\s+constructibilit[ée]|constructible)[^.;]{0,30}?,\s*(\d{1,2}(?:[.,]\d+)?)\s?m\s+au-del[àa]`, 'i').exec(t);
   const ok = hb && num(hb[1]) >= 3 && num(hb[1]) <= 40 && num(hb[1]) !== num(m[1]);
-  return { bande: num(m[1]), m, hb: ok ? hb : null, hauteurHorsBande: ok ? num(hb[1]) : null };
+  if (sansProf && !ok) return null;
+  return { bande: num(m[1]), m, hb: ok ? hb : null, hauteurHorsBande: ok ? num(hb[1]) : null, profondeurSupposee: !!sansProf };
 }
 
 // ---------- Sans IA : motifs ----------
