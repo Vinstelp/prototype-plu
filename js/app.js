@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796227818';
-import * as Geo from './geo.js?v=1796227818';
-import * as R from './rules.js?v=1796227818';
-import * as A from './analysis.js?v=1796227818';
-import * as RL from './relecture.js?v=1796227818';
-import { reportHTML } from './report.js?v=1796227818';
-import * as PA from './parti.js?v=1796227818';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796227818';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796227818';
+import * as D from './data.js?v=1796228032';
+import * as Geo from './geo.js?v=1796228032';
+import * as R from './rules.js?v=1796228032';
+import * as A from './analysis.js?v=1796228032';
+import * as RL from './relecture.js?v=1796228032';
+import { reportHTML } from './report.js?v=1796228032';
+import * as PA from './parti.js?v=1796228032';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796228032';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796228032';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -76,6 +76,13 @@ map.addControl(new RotationControl(), 'bottom-right');
   el.addEventListener('gesturestart', e => { e.preventDefault(); b0 = map.getBearing(); }, { passive: false });
   el.addEventListener('gesturechange', e => { e.preventDefault(); if (typeof e.rotation === 'number' && Math.abs(e.rotation) > 2) map.setBearing(b0 - e.rotation); }, { passive: false });
   el.addEventListener('gestureend', e => e.preventDefault(), { passive: false });
+  // Chrome et Firefox ne transmettent pas le geste de rotation du trackpad : Option (⌥) + glisser à deux doigts fait pivoter
+  el.addEventListener('wheel', e => {
+    if (!e.altKey) return;
+    e.preventDefault(); e.stopPropagation();
+    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    map.setBearing(map.getBearing() + d * 0.25);
+  }, { passive: false, capture: true });
 }
 const src = id => map.getSource(id);
 const mapReady = new Promise(r => { const t = setInterval(() => { if (map.getSource('parcel')) { clearInterval(t); r(); } }, 50); });
