@@ -1,13 +1,13 @@
-import * as D from './data.js?v=1796247024';
-import * as Geo from './geo.js?v=1796247024';
-import * as R from './rules.js?v=1796247024';
-import * as A from './analysis.js?v=1796247024';
-import * as RL from './relecture.js?v=1796247024';
-import { reportHTML, tableauBilans } from './report.js?v=1796247024';
-import * as PA from './parti.js?v=1796247024';
-import * as OB from './obligations.js?v=1796247024';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796247024';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796247024';
+import * as D from './data.js?v=1796247236';
+import * as Geo from './geo.js?v=1796247236';
+import * as R from './rules.js?v=1796247236';
+import * as A from './analysis.js?v=1796247236';
+import * as RL from './relecture.js?v=1796247236';
+import { reportHTML, tableauBilans } from './report.js?v=1796247236';
+import * as PA from './parti.js?v=1796247236';
+import * as OB from './obligations.js?v=1796247236';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796247236';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796247236';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -319,6 +319,9 @@ function lancerTrous(id) {
       if (S !== s0 || id !== runId) return;
       S.trous = res.map(r => ({ ...r, etat: r.erreur ? 'erreur' : 'ok' }));
       // Le règlement officiel a été lu pour cette zone : une valeur qu'il ne donne pas n'est pas « inconnue », et le web (pages anciennes) ne la remplace pas
+      // Taux de taxe d'aménagement trouvé (délibération) : repris dans le bilan si l'utilisateur n'en a pas saisi
+      const ta = S.trous.find(t => t.cle === 'ta')?.reponse;
+      if (ta && ta.taux_pct >= 0.5 && ta.taux_pct <= 20 && S.bilanP.tauxTA == null) { S.bilanP.tauxTA = ta.taux_pct; S.taWeb = ta; }
       const nr = S.zp ? null : reglesDuWeb(S.rules, S.trous.find(t => t.cle === 'regles'));
       if (nr) { S.rules = nr; S.synthAI = null; recompute(); } else render();
       majStatut();
@@ -381,7 +384,7 @@ function recompute() {
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, sru: S.sru, social: S.social, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
+  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, sru: S.sru, social: S.social, typologie: S.typologie, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
   corrigerConstats();
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   const parDefaut = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2;
@@ -508,6 +511,8 @@ function lireSocial(pages0, url0) {
     const passages = [...a.passages, ...b.passages].slice(0, 8);
     const retenu = a.retenu || b.retenu;
     S.social = { passages, retenu: retenu && { ...retenu, fichier: nomF(retenu.url || S.reglementUrl || '') } };
+    const pl = S.zp ? { debut: S.zp.debut, fin: S.zp.fin } : null;
+    S.typologie = [...OB.typologieDansReglement(S.pages, zl, pl), ...(pages0 && pages0 !== S.pages ? OB.typologieDansReglement(pages0, zl, null) : [])].slice(0, 5);
   } catch (e) { console.warn(e); S.social = null; }
 }
 // Taux lu dans le règlement entier : repris seulement si la lecture de la zone n'en a pas donné
@@ -692,6 +697,7 @@ function dossier() {
     bilan: S.bilan && { prix_vente_m2: S.bilan.prixNeuf, ca_ht: Math.round(S.bilan.caHT), charge_fonciere: Math.round(S.bilan.charge), prix_terrain_max: Math.round(S.bilan.prixTerrain) },
     marche_dvf: S.dvf,
     obligations_logement_social: { statut_sru_commune: S.sru, taux_retenu: S.rules.logementSocial || 0, source_taux: S.rules.logementSocialSource, passages_du_reglement: (S.social?.passages || []).map(x => ({ page: x.page, fichier: x.url, taux_pct: x.pct, seuil_logements: x.seuilLogements, seuil_m2: x.seuilM2, phrase: x.phrase })) },
+    taille_typologie_logements: (S.typologie || []).map(x => ({ page: x.page, dans_la_zone: x.dansZone, toutes_zones: x.toutes, phrase: x.phrase })),
   };
 }
 
@@ -808,6 +814,7 @@ function vTrous() {
       const v = (x, u) => typeof x === 'number' && x >= 0 ? `${fmt(x, 1)}${u}` : '—';
       return `<div class="d">${esc(o.resume || '')}</div><div class="d">Logements : ${esc(o.logements_autorises || '—')} · hauteur ${v(o.hauteur_m, ' m')} · emprise ${o.emprise_pct === 0 ? 'non réglementée' : v(o.emprise_pct, ' %')} · recul rue ${v(o.recul_voie_m, ' m')} · limites ${v(o.recul_limites_m, ' m')} · stationnement ${v(o.stationnement_par_logement, '/logt')} · social ${v(o.logement_social_pct, ' %')}</div><div class="p">Reprises dans l'onglet Règles là où rien n'avait été lu, marquées « lu sur le web ».</div>`;
     }
+    if (t.cle === 'ta') return `<div class="d"><b>${o.taux_pct >= 0 ? `${fmt(o.taux_pct, 1)} %` : 'taux inconnu'}</b>${o.secteur_majore === 'oui' ? ' (secteur à taux majoré)' : ''} : ${esc(o.explication || '')}</div>${o.taux_pct >= 0.5 && o.taux_pct <= 20 ? '<div class="p">Repris dans le bilan (onglet Bilan, hypothèses), sauf si vous avez saisi un autre taux.</div>' : ''}`;
     return `<div class="d"><b>${esc(o.reponse || 'inconnu')}</b> : ${esc(o.explication || '')}</div>`;
   };
   return `<div class="card"><h2>Trous comblés par recherche ciblée <span class="tag">Exa · sans IA</span></h2>

@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796247024';
+import { askClaude } from './rules.js?v=1796247236';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -131,6 +131,8 @@ export function analyse(ctx) {
     { const ail = soc.passages.filter(x => x.pct >= 10), x0 = ail[0] || soc.passages[0];
       add('Programme', 'mineur', ail.length ? `Le règlement impose ${x0.pct} % de logements sociaux dans d'autres zones` : 'Le règlement parle de logements sociaux sans taux lisible pour cette zone',
         `${ail.length ? `Repéré hors des pages de cette zone (p. ${[...new Set(ail.map(x => x.page))].slice(0, 4).join(', ')}) : la règle ne s'applique a priori pas ici, mais elle dit la politique de la commune, qui la reprendra sans doute à l'ouverture ou à la révision. ` : `Passage repéré p. ${soc.passages.slice(0, 3).map(x => x.page).join(', ')}. `}« ${x0.phrase.slice(0, 260)}… »`, 'PLU, règlement', "Lire ces pages pour confirmer qu'aucune part sociale ne s'applique au projet."); }
+  { const ty = (ctx.typologie || []).filter(x => x.dansZone || x.toutes);
+    if (ty.length) add('Programme', 'mineur', 'Taille ou typologie des logements imposée', `Le règlement fixe la taille ou la répartition des logements (p. ${[...new Set(ty.map(x => x.page))].join(', ')}) : « ${ty[0].phrase.slice(0, 300)}… » Moins de petits logements, c'est moins de logements au total : le bilan, qui suppose des logements de 60 m² en moyenne, peut être optimiste.`, 'PLU, règlement (art. L.151-14 du code de l\'urbanisme)', "Caler le plan de masse sur cette répartition avant de chiffrer."); }
   if (sru && !sru.erreur) {
     const qui = `${sru.commune} compte ${sru.population?.toLocaleString('fr-FR')} habitants${sru.epci ? ` et fait partie de ${sru.epci} (${sru.populationEpci?.toLocaleString('fr-FR')} habitants${sru.plusGrande ? `, dont ${sru.plusGrande.nom} avec ${sru.plusGrande.population.toLocaleString('fr-FR')}` : ''})` : ''}.`;
     const effet = "Une commune soumise doit atteindre 20 ou 25 % de logements sociaux. Si elle est en retard, elle demande souvent une part sociale aux opérations privées. Si elle est carencée (arrêté du préfet), toute opération de plus de 12 logements ou de plus de 800 m² de plancher doit compter au moins 30 % de logements locatifs sociaux (code de la construction et de l'habitation, art. L.111-24), et le préfet exerce le droit de préemption.";

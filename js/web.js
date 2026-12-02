@@ -1,4 +1,4 @@
-import { lireBande } from './rules.js?v=1796247024';
+import { lireBande } from './rules.js?v=1796247236';
 // Recherche web (Exa) : une passe « deep » large sur l'adresse, puis 2 à 4 recherches ciblées
 // sur ce qu'elle signale et sur ce que le site a repéré. Exa refuse les appels directs depuis un
 // navigateur (CORS) : on passe par un relais (Cloudflare Worker, voir worker/exa-relais.js).
@@ -158,6 +158,15 @@ const SCH_QUESTION = {
     sources: { type: 'array', items: { type: 'string' }, description: 'URL des pages utilisées' },
   },
 };
+const SCH_TA = {
+  type: 'object', required: ['taux_pct', 'secteur_majore', 'explication', 'sources'],
+  properties: {
+    taux_pct: { type: 'number', description: "Taux de la part communale (ou intercommunale) de la taxe d'aménagement applicable à cette adresse, en %. -1 si inconnu" },
+    secteur_majore: { type: 'string', enum: ['oui', 'non', 'inconnu'], description: 'La commune a-t-elle des secteurs à taux majoré qui couvrent cette adresse ?' },
+    explication: { type: 'string', description: 'Taux, date de la délibération, secteurs : en 1 à 3 phrases' },
+    sources: { type: 'array', items: { type: 'string' }, description: 'URL des pages utilisées' },
+  },
+};
 const SYSTEME_TROU = "Réponds en français à partir des seules pages trouvées. Si aucune page ne parle précisément de cette commune ou de cette zone, dis-le (zone_trouvee false, reponse inconnu, valeurs -1). Ne donne jamais une règle d'une autre commune ou d'une autre zone.";
 
 // Trous repérés par l'analyse (S : état de l'analyse)
@@ -187,7 +196,10 @@ export function trous(S) {
       : /50 pas/.test(c.titre) ? `La zone des cinquante pas géométriques couvre-t-elle ${S.label || 'le centre'} à ${commune} ?` : null;
     if (q) t.push({ cle: 'verif-' + c.titre.slice(0, 20), titre: c.titre.replace(/\s*\(à vérifier\)/, ''), pourquoi: 'estimation du code à confirmer', query: q, schema: SCH_QUESTION });
   }
-  return t.slice(0, 4);
+  // Taxe d'aménagement : le taux communal (1 à 5 %, jusqu'à 20 % en secteur majoré) n'est dans aucune API
+  t.push({ cle: 'ta', titre: "Taux de la taxe d'aménagement", pourquoi: 'le bilan suppose un taux type, la commune vote le sien',
+    query: `Taxe d'aménagement à ${commune} : quel est le taux de la part communale (ou intercommunale) en vigueur, selon quelle délibération, et existe-t-il des secteurs à taux majoré${S.label ? ` couvrant ${S.label}` : ''} ?`, schema: SCH_TA });
+  return t.slice(0, 5);
 }
 const D_ref = p => `parcelle ${String(p.section).replace(/^0+/, '')} ${parseInt(p.numero, 10)}`;
 

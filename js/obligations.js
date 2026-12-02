@@ -73,3 +73,27 @@ export async function statutSRU(insee, dep) {
     source: `https://geo.api.gouv.fr/communes/${insee}?fields=nom,population,codeEpci`,
   };
 }
+
+// Taille et typologie des logements (art. L.151-14 du code de l'urbanisme) : « 30 % de T3 et plus »,
+// « surface minimale de 30 m² par logement ». Elles changent le nombre de logements et donc le bilan.
+const MOTS_TYPO = /taille minimale des logements|L\.?\s?151-14|logements? de type T\s?[1-6]|\bT[3-6]\s?(?:et plus|ou plus)|typologie des logements|surface (?:de plancher |habitable )?minimale (?:de \d{2,3}\s?m[²2] )?par logement|proportion de (?:grands )?logements/i;
+export function typologieDansReglement(pages, zone, plage) {
+  const out = [];
+  (pages || []).forEach((t0, i) => {
+    const t = t0.replace(/[’‘`]/g, "'");
+    if (!MOTS_TYPO.test(t) || /sommaire|table des mati[eè]res/i.test(t.slice(0, 400))) return;
+    let apres = -1;
+    for (const m of t.matchAll(new RegExp(MOTS_TYPO.source, 'gi'))) {
+      if (m.index < apres) continue;
+      const deb = Math.max(t.lastIndexOf('.', m.index - 1) + 1, m.index - 300), fin = Math.min(t.length, (t.indexOf('.', m.index + m[0].length) + 1 || t.length), m.index + 400);
+      apres = fin;
+      const phrase = t.slice(deb, fin).replace(/\s+/g, ' ').trim();
+      if (!/\d/.test(phrase) || !/doit|doivent|devront|minimum|au moins|imposé|interdit|comporter|minimale/i.test(phrase)) continue;
+      const urbaine = /^U/i.test(zone || ''), aU = /^\d?AU/i.test(zone || '');
+      out.push({ page: i + 1, phrase: phrase.slice(0, 500), dansZone: !!plage && i + 1 >= plage.debut && i + 1 <= plage.fin,
+        toutes: /toutes les zones(?! urbaines| U\b| à urbaniser| AU\b)|ensemble du territoire/i.test(phrase) || (urbaine && /toutes les zones (?:urbaines|U)\b/i.test(phrase)) || (aU && /toutes les zones (?:à urbaniser|AU)\b/i.test(phrase)) });
+    }
+  });
+  const vus = new Set();
+  return out.filter(x => { const k = x.phrase.slice(0, 80); if (vus.has(k)) return false; vus.add(k); return true; }).slice(0, 5);
+}
