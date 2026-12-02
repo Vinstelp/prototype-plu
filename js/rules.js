@@ -20,6 +20,8 @@ export const DEFAULT_RULES = {
   stationnement: 1, stationnementSource: 'Valeur par défaut (1 place par logement)',
   reculCoursEau: 10, reculCoursEauSource: 'Valeur par défaut (berges)',
   logementSocial: 0, logementSocialSource: '',
+  prospectVoie: 0, prospectVoieAjout: 0, prospectVoieSource: "Pas de règle de prospect sur rue retenue (0 = sans)",
+  reculCimetiere: 0, reculCimetiereSource: 'Pas de règle particulière retenue',
   epaisseur: 13,
   origine: 'defaut', notes: [],
 };
@@ -118,6 +120,13 @@ export function regexRules(text, label = '') {
     else if (/H\s?f?\s?\/\s?2|moitié de la hauteur/i.test(zone)) { r.prospectRatio = 0.5; if (mg) r.entreBatimentsMin = num(mg[1]); r.entreBatimentsSource = cite({ index: dz.index, 0: zone }); }
     else if (mg) { r.entreBatimentsMin = num(mg[1]); r.prospectRatio = 0; r.entreBatimentsSource = cite({ index: dz.index, 0: zone }); }
   } else if (/H\s?\/\s?2|moitié de la hauteur/i.test(t)) { r.prospectRatio = 0.5; r.entreBatimentsSource = 'Règle de prospect L ≥ H/2 trouvée dans le texte'; }
+  // Prospect sur rue : « H ≤ L + 3 m », « hauteur au plus égale à la distance ... majorée de 3 m »
+  if ((m = /H\s?(?:≤|<=|=|<|inférieure ou égale à)\s?(\d(?:[.,]\d)?)?\s?(?:x\s?)?L\s?(?:\+\s?(\d{1,2}(?:[.,]\d+)?)\s?m?)?(?![A-Za-z])/.exec(t)) && /voie|alignement|emprise publique/i.test(t.slice(Math.max(0, m.index - 300), m.index))) {
+    r.prospectVoie = m[1] ? num(m[1]) : 1; r.prospectVoieAjout = m[2] ? num(m[2]) : 0; r.prospectVoieSource = cite(m);
+  } else if ((m = /hauteur[^.]{0,160}?(?:distance|largeur)[^.]{0,120}?(?:alignement opposé|voie)[^.]{0,80}?major[ée]e de (\d{1,2}(?:[.,]\d+)?)\s?m/i.exec(t))) {
+    r.prospectVoie = 1; r.prospectVoieAjout = num(m[1]); r.prospectVoieSource = cite(m);
+  }
+  if ((m = /cimeti[eè]res?[^.]{0,200}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('reculCimetiere', num(m[1]), m);
   if ((m = /(\d)[,.]?(\d)?\s?places? de stationnement par logement/i.exec(t))) set('stationnement', num(m[1] + (m[2] ? '.' + m[2] : '')), m);
   if ((m = /(\d{2})\s?% (?:minimum )?(?:de|du nombre de) logements? (?:locatifs? )?sociaux/i.exec(t))) set('logementSocial', num(m[1]), m);
   return r;
@@ -126,14 +135,18 @@ export function regexRules(text, label = '') {
 // ---------- Avec Claude ----------
 const SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['hauteur_max_m', 'emprise_sol_max_pct', 'recul_voie_m', 'recul_limites_m', 'distance_entre_batiments', 'pleine_terre_pct', 'stationnement_par_logement', 'recul_cours_eau_m', 'logement_social_pct', 'destinations_interdites', 'points_attention'],
+  required: ['hauteur_max_m', 'emprise_sol_max_pct', 'recul_voie_m', 'recul_limites_m', 'distance_entre_batiments', 'prospect_voie', 'recul_cimetiere_m', 'pleine_terre_pct', 'stationnement_par_logement', 'recul_cours_eau_m', 'logement_social_pct', 'destinations_interdites', 'points_attention'],
   properties: Object.fromEntries([
     ['hauteur_max_m', 'number'], ['emprise_sol_max_pct', 'number'], ['recul_voie_m', 'number'], ['recul_limites_m', 'number'],
-    ['pleine_terre_pct', 'number'], ['stationnement_par_logement', 'number'], ['recul_cours_eau_m', 'number'], ['logement_social_pct', 'number'],
+    ['pleine_terre_pct', 'number'], ['stationnement_par_logement', 'number'], ['recul_cours_eau_m', 'number'], ['logement_social_pct', 'number'], ['recul_cimetiere_m', 'number'],
   ].map(([k]) => [k, {
     type: 'object', additionalProperties: false, required: ['valeur', 'trouve', 'article', 'page', 'citation'],
     properties: { valeur: { type: 'number' }, trouve: { type: 'boolean' }, article: { type: 'string' }, page: { type: 'integer' }, citation: { type: 'string' } },
   }]).concat([
+    ['prospect_voie', {
+      type: 'object', additionalProperties: false, required: ['ratio', 'ajout_m', 'trouve', 'article', 'page', 'citation'],
+      properties: { ratio: { type: 'number' }, ajout_m: { type: 'number' }, trouve: { type: 'boolean' }, article: { type: 'string' }, page: { type: 'integer' }, citation: { type: 'string' } },
+    }],
     ['distance_entre_batiments', {
       type: 'object', additionalProperties: false, required: ['ratio_hauteur', 'minimum_m', 'trouve', 'article', 'page', 'citation'],
       properties: { ratio_hauteur: { type: 'number' }, minimum_m: { type: 'number' }, trouve: { type: 'boolean' }, article: { type: 'string' }, page: { type: 'integer' }, citation: { type: 'string' } },
@@ -172,13 +185,16 @@ export async function askClaude(apiKey, { system, user, schema, effort = 'medium
 }
 
 export async function aiRules(apiKey, zoneLabel, zp, docTitle) {
-  const system = "Tu es instructeur des autorisations d'urbanisme. Tu lis un extrait de règlement de PLU et tu en tires les règles chiffrées applicables à une zone précise. Tu ne devines jamais : si une règle n'est pas écrite pour cette zone, mets trouve=false, valeur=0 et explique dans citation. Pour chaque valeur trouvée, donne l'article, la page (numéro indiqué par [[page N]]) et une citation courte (moins de 25 mots). Si plusieurs valeurs existent selon les secteurs ou les cas, prends celle qui s'applique au cas général d'un immeuble de logements dans la zone demandée et signale les variantes dans points_attention. Hauteur en mètres à l'égout ou à l'acrotère (précise lequel dans citation). distance_entre_batiments : ratio de la hauteur (0,5 pour L ≥ H/2) et minimum en mètres pour deux bâtiments sur un même terrain.";
+  const system = "Tu es instructeur des autorisations d'urbanisme. Tu lis un extrait de règlement de PLU et tu en tires les règles chiffrées applicables à une zone précise. Tu ne devines jamais : si une règle n'est pas écrite pour cette zone, mets trouve=false, valeur=0 et explique dans citation. Pour chaque valeur trouvée, donne l'article, la page (numéro indiqué par [[page N]]) et une citation courte (moins de 25 mots). Si plusieurs valeurs existent selon les secteurs ou les cas, prends celle qui s'applique au cas général d'un immeuble de logements dans la zone demandée et signale les variantes dans points_attention. Hauteur en mètres à l'égout ou à l'acrotère (précise lequel dans citation). distance_entre_batiments : ratio de la hauteur (0,5 pour L ≥ H/2) et minimum en mètres pour deux bâtiments sur un même terrain. prospect_voie : règle de hauteur par rapport à la largeur de la rue ou à l'alignement opposé, sous la forme H ≤ ratio × L + ajout (ex. H ≤ L + 3 m : ratio 1, ajout 3). recul_cimetiere_m : recul imposé le long d'un cimetière, s'il existe.";
   const user = `Document : ${docTitle || 'PLU'}\nZone de la parcelle : ${zoneLabel} (le texte peut utiliser la variante « ${zp.variante} »)\nPages ${zp.debut} à ${zp.fin} du règlement :\n${zp.texte.slice(0, 380000)}`;
   const j = await askClaude(apiKey, { system, user, schema: SCHEMA, effort: 'medium' });
   const r = { ...DEFAULT_RULES, origine: 'ia', notes: j.points_attention || [], interdits: j.destinations_interdites || [] };
   const put = (key, o) => { if (o?.trouve) { r[key] = o.valeur; r[key + 'Source'] = `${o.article || 'Article ?'}, p. ${o.page} : « ${o.citation} »`; } else if (o) { r[key + 'Source'] = `Non trouvé dans le règlement (${o.citation || 'pas de règle'}), valeur par défaut gardée`; } };
   put('hauteur', j.hauteur_max_m); put('ces', j.emprise_sol_max_pct); put('reculVoie', j.recul_voie_m); put('reculLimites', j.recul_limites_m);
   put('pleineTerre', j.pleine_terre_pct); put('stationnement', j.stationnement_par_logement); put('reculCoursEau', j.recul_cours_eau_m); put('logementSocial', j.logement_social_pct);
+  put('reculCimetiere', j.recul_cimetiere_m);
+  const pv = j.prospect_voie;
+  if (pv?.trouve) { r.prospectVoie = pv.ratio || 1; r.prospectVoieAjout = pv.ajout_m || 0; r.prospectVoieSource = `${pv.article}, p. ${pv.page} : « ${pv.citation} »`; }
   const d = j.distance_entre_batiments;
   if (d?.trouve) { r.prospectRatio = d.ratio_hauteur; r.entreBatimentsMin = d.minimum_m; r.entreBatimentsSource = `${d.article}, p. ${d.page} : « ${d.citation} »`; }
   if (j.emprise_sol_max_pct && !j.emprise_sol_max_pct.trouve) { r.ces = 0; r.cesSource = "Pas d'emprise maximale écrite pour cette zone"; }

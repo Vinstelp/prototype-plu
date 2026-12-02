@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796192667';
-import * as Geo from './geo.js?v=1796192667';
-import * as R from './rules.js?v=1796192667';
-import * as A from './analysis.js?v=1796192667';
-import { reportHTML } from './report.js?v=1796192667';
+import * as D from './data.js?v=1796193290';
+import * as Geo from './geo.js?v=1796193290';
+import * as R from './rules.js?v=1796193290';
+import * as A from './analysis.js?v=1796193290';
+import { reportHTML } from './report.js?v=1796193290';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -43,7 +43,7 @@ const map = new maplibregl.Map({
       { id: 'buildable-line', type: 'line', source: 'buildable', paint: { 'line-color': '#2f7d32', 'line-width': 1.5, 'line-dasharray': [3, 2] } },
       { id: 'existant', type: 'line', source: 'existant', paint: { 'line-color': '#5b616b', 'line-width': 2, 'line-dasharray': [1, 1] } },
       { id: 'bati3d', type: 'fill-extrusion', source: 'bdtopo', 'source-layer': 'batiment', minzoom: 15, layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': '#cfc9bd', 'fill-extrusion-height': ['coalesce', ['get', 'hauteur'], 6], 'fill-extrusion-opacity': .85 } },
-      { id: 'blocks', type: 'fill-extrusion', source: 'blocks', paint: { 'fill-extrusion-color': '#e0752d', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': .9 } },
+      { id: 'blocks', type: 'fill-extrusion', source: 'blocks', paint: { 'fill-extrusion-color': '#e0752d', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': ['get', 'b'], 'fill-extrusion-opacity': .9 } },
       { id: 'flow', type: 'line', source: 'flow', paint: { 'line-color': '#1f6fd1', 'line-width': 4 }, layout: { 'line-cap': 'round' } },
       { id: 'flow-head', type: 'symbol', source: 'flow', filter: ['==', ['get', 'k'], 'head'], layout: { 'text-field': '▲', 'text-size': 22, 'text-rotate': ['get', 'rot'], 'text-rotation-alignment': 'map', 'text-allow-overlap': true, 'text-font': ['Open Sans Regular'] }, paint: { 'text-color': '#1f6fd1' } },
     ],
@@ -67,7 +67,7 @@ let busyClick = false;
 
 // ---------------- Recherche ----------------
 const sugg = $('#sugg'); let tmr, items = [], sel = -1;
-const refParse = v => { const m = v.toUpperCase().match(/^(\d[\dAB]\d{3})\s*([0-9A-Z]{1,2})\s*(\d{1,4})$/); return m && { insee: m[1], section: m[2].padStart(2, '0'), numero: m[3].padStart(4, '0') }; };
+const refParse = v => { const m = v.toUpperCase().replace(/\s+/g, ' ').trim().match(/^(\d[\dAB]\d{3})\s*(?:\d{3}\s*)?([0-9A-Z]{1,2})\s*(\d{1,4})$/); return m && { insee: m[1], section: m[2].padStart(2, '0'), numero: m[3].padStart(4, '0') }; };
 $('#q').addEventListener('input', e => {
   clearTimeout(tmr); const v = e.target.value.trim();
   if (v.length < 4 || refParse(v)) { sugg.hidden = true; return; }
@@ -129,18 +129,20 @@ async function run(parcel, label) {
   const b = turf.bbox(parcel); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 });
   status('Collecte des données : urbanisme, risques, relief, cours d\'eau, prix…', 15);
   render();
-  const [gpu, neigh, risques, eau, grid, dvf, bati] = await Promise.allSettled([
+  D.permis(parcel, label).then(r => { if (id === runId) { S.permis = r; recompute(); } }).catch(err => { if (id === runId) { S.permis = { erreur: err.message }; render(); } });
+  const [gpu, neigh, risques, eau, grid, dvf, bati, cim] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
-    D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat), D.batiExistant(parcel),
+    D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat), D.batiExistant(parcel), D.cimetieres(parcel),
   ]);
   if (id !== runId) return;
   const v = r => r.status === 'fulfilled' ? r.value : null;
   S.gpu = v(gpu) || { docs: [], sup: [], prescriptions: [], infos: [], zone: null, errors: [gpu.reason?.message] };
-  S.zone = S.gpu.zone; S.neigh = v(neigh) || []; S.risques = v(risques) || {}; S.dvf = v(dvf); S.existant = v(bati);
-  S.errors = [gpu, neigh, risques, eau, grid, dvf, bati].map((r, i) => r.status === 'rejected' ? `${['Urbanisme', 'Voisins', 'Risques', "Cours d'eau", 'Relief', 'Prix DVF', 'Bâti existant'][i]} : ${r.reason?.message}` : null).filter(Boolean);
+  S.zone = S.gpu.zone; S.neigh = v(neigh) || []; S.risques = v(risques) || {}; S.dvf = v(dvf); S.existant = v(bati); S.cimetieres = v(cim) || [];
+  S.errors = [gpu, neigh, risques, eau, grid, dvf, bati, cim].map((r, i) => r.status === 'rejected' ? `${['Urbanisme', 'Voisins', 'Risques', "Cours d'eau", 'Relief', 'Prix DVF', 'Bâti existant', 'Cimetières'][i]} : ${r.reason?.message}` : null).filter(Boolean);
   S.eau = (v(eau) || []).map(f => ({ f, nom: f.properties.cpx_toponyme_de_cours_d_eau || 'cours d\'eau sans nom', permanent: f.properties.persistance === 'Permanent', dist: Geo.distanceTo(parcel, f) })).filter(e => e.dist != null && e.dist <= 300);
   S.ter = Geo.terrain(v(grid), parcel);
   S.edges = Geo.classifyEdges(parcel, S.neigh);
+  S.voies = Geo.voiesEnFace(parcel, S.edges, S.existant?.autour || []);
   S.idf = ['75', '77', '78', '91', '92', '93', '94', '95'].includes(parcel.properties.code_dep);
   if (S.zone) src('zone').setData(S.zone);
   if (S.existant?.batiments?.length) src('existant').setData(turf.featureCollection(S.existant.batiments.map(b => b.f)));
@@ -164,6 +166,7 @@ function exclusions() {
     if (/espace boisé|EBC|emplacement réservé/i.test(t) || ['01', '05'].includes(p.properties.typepsc)) ex.push(p);
     else if (/inconstructib/i.test(t) && !doublonPAPAG(p)) ex.push(p);
   }
+  if (S.rules.reculCimetiere > 0) for (const c of S.cimetieres) if (c.dist <= S.rules.reculCimetiere + 5) { try { ex.push(turf.buffer(c.f, S.rules.reculCimetiere, { units: 'meters' })); } catch {} }
   for (const e of S.eau) if (e.dist <= (S.rules.reculCoursEau || 0) + 5) { try { ex.push(turf.buffer(e.f, S.rules.reculCoursEau, { units: 'meters' })); } catch {} }
   return ex;
 }
@@ -173,10 +176,10 @@ function recompute() {
   const ex = exclusions();
   S.buildable = Geo.footprintZone(S.parcel, S.edges, r, ex);
   S.surfReculs = (() => { const z = ex.length ? Geo.footprintZone(S.parcel, S.edges, r, []) : S.buildable; return z ? turf.area(z) : 0; })();
-  S.allScen = Geo.scenarios(S.parcel, S.buildable, r, S.ter);
+  S.allScen = Geo.scenarios(S.parcel, S.buildable, r, S.ter, S.voies);
   S.picks = Geo.pickScenarios(S.allScen, S.ter);
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(isPAPAG), texteReglement: S.zp?.texte, edges: S.edges });
+  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, cimetieres: S.cimetieres, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(isPAPAG), texteReglement: S.zp?.texte, edges: S.edges });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
   S.synth = A.localSynthese(S.constats, S.picks[0], S.bilan, S.existant);
@@ -246,6 +249,9 @@ function dossier() {
     cours_eau: S.eau.slice(0, 3).map(e => ({ nom: e.nom, distance_m: e.dist, permanent: e.permanent })),
     servitudes: [...new Set(S.gpu.sup.map(x => `${x.properties.suptype} ${x.properties.nomsuplitt || ''}`))],
     risques: S.risques,
+    permis_deposes: S.permis?.ici?.map(x => ({ type: x.type, nature: x.nature, date: x.date, etat: x.etat, logements: x.logements, surface_m2: x.surfHab || x.surfLoc })),
+    cimetiere_proche: S.cimetieres?.[0] && { distance_m: S.cimetieres[0].dist },
+    facade_en_face_m: S.voies?.map(v => v.L),
     bati_existant: S.existant && { emprise_m2: Math.round(S.existant.emprise), sdp_estimee_m2: Math.round(S.existant.sdp), niveaux: S.existant.niveauxMax, logements: S.existant.logements, usages: S.existant.usages },
     cotes_parcelle: S.edges.map(e => ({ type: e.type, longueur_m: Math.round(e.longueur) })),
     scenarios: S.picks.map(p => ({ nom: p.label, orientation_deg: p.orientation, sdp_m2: Math.round(p.sdp), emprise_m2: Math.round(p.emprise), niveaux: p.niveaux, batiments: p.nbBlocs, terrassement_m3: p.terrassement, angle_avec_ecoulement_deg: p.barrageEau })),
@@ -258,7 +264,7 @@ function dossier() {
 function drawScenario() {
   src('buildable').setData(S.buildable || EMPTY);
   const s = S.picks[S.selIdx];
-  src('blocks').setData(turf.featureCollection((s?.blocs || []).map(b => ({ ...b, properties: { h: s.hauteur } }))));
+  src('blocks').setData(turf.featureCollection((s?.etages || []).map(e => ({ ...e.poly, properties: { b: e.base, h: e.top } }))));
 }
 function drawFlow() {
   if (!S.ter || S.ter.pente < 1) { src('flow').setData(EMPTY); return; }
@@ -314,9 +320,9 @@ function rulesBadge() {
 const RULE_FIELDS = [
   ['hauteur', 'Hauteur maximale (m)'], ['ces', 'Emprise au sol maximale (%) — 0 = pas de limite'], ['reculVoie', 'Recul par rapport à la rue (m)'],
   ['reculLimites', 'Recul aux limites séparatives (m)'], ['prospectRatio', 'Distance entre bâtiments : ratio de la hauteur (0,5 = H/2)'], ['entreBatimentsMin', 'Distance minimale entre bâtiments (m)'],
-  ['pleineTerre', 'Pleine terre (%)'], ['stationnement', 'Places de stationnement par logement'], ['reculCoursEau', "Recul aux cours d'eau (m)"], ['epaisseur', 'Épaisseur des bâtiments testés (m)'],
+  ['pleineTerre', 'Pleine terre (%)'], ['stationnement', 'Places de stationnement par logement'], ['reculCoursEau', "Recul aux cours d'eau (m)"], ['prospectVoie', 'Prospect sur rue : H ≤ ratio × L + ajout, ratio (0 = sans, 1 = 45°)'], ['prospectVoieAjout', 'Prospect sur rue : ajout (m)'], ['reculCimetiere', 'Recul le long d\'un cimetière (m)'], ['epaisseur', 'Épaisseur des bâtiments testés (m)'],
 ];
-const SRC_KEY = { prospectRatio: 'entreBatimentsSource', entreBatimentsMin: 'entreBatimentsSource' };
+const SRC_KEY = { prospectRatio: 'entreBatimentsSource', entreBatimentsMin: 'entreBatimentsSource', prospectVoieAjout: 'prospectVoieSource' };
 
 function vRegles() {
   const d = S.gpu.details, z = S.zone?.properties;
@@ -334,7 +340,7 @@ function vRegles() {
   </div>
   <div class="card"><h2>Règles chiffrées retenues · ${esc(rulesBadge())}</h2>
     ${S.rulesErr && ['erreur', 'ok-motifs'].includes(S.rulesState) ? `<p class="err">${esc(S.rulesErr)}</p>` : ''}
-    <div class="rules">${RULE_FIELDS.map(([k, lab]) => `<label for="r-${k}">${esc(lab)}</label><input id="r-${k}" type="number" step="any" value="${esc(S.rules[k])}" data-rule="${k}">${k !== 'epaisseur' && !(k === 'entreBatimentsMin') ? `<div class="src">${esc(S.rules[SRC_KEY[k] || k + 'Source'] || '')}</div>` : ''}`).join('')}</div>
+    <div class="rules">${RULE_FIELDS.map(([k, lab]) => `<label for="r-${k}">${esc(lab)}</label><input id="r-${k}" type="number" step="any" value="${esc(S.rules[k])}" data-rule="${k}">${k !== 'epaisseur' && !['entreBatimentsMin', 'prospectVoieAjout'].includes(k) ? `<div class="src">${esc(S.rules[SRC_KEY[k] || k + 'Source'] || '')}</div>` : ''}`).join('')}</div>
     <p class="hint">Modifiez une valeur : le gabarit, les scénarios et le bilan se recalculent aussitôt.</p>
     <div class="row" style="justify-content:flex-start;margin-top:8px">
       <button id="btnRead" ${busy ? 'disabled' : ''}>${apiKey() ? 'Relire le règlement avec Claude' : 'Relire le règlement (mots-clés)'}</button>
@@ -350,7 +356,11 @@ function vContraintes() {
   const r = S.risques;
   return `
   ${Object.entries(groups).map(([d, l]) => `<div class="card"><h2>${esc(d)}</h2>${l.map(fItem).join('')}</div>`).join('')}
+  ${vPermis()}
+  ${vAnnexes()}
   <div class="card"><h2>Données brutes</h2><dl class="kv">
+    <dt>Rue en face</dt><dd>${S.voies?.length ? S.voies.map(v => `côté de ${fmt(v.longueur)} m : ${v.L != null ? `façade d'en face à ${fmt(v.L, 1)} m` : "pas de bâtiment en face à moins de 50 m"}`).join(' ; ') : 'pas de côté sur rue'}</dd>
+    <dt>Cimetière (150 m)</dt><dd>${S.cimetieres?.length ? S.cimetieres.map(c => `${esc(c.nom)} à ${c.dist} m`).join(', ') : 'aucun'}</dd>
     <dt>Bâti existant</dt><dd>${S.existant?.emprise ? S.existant.batiments.map(b => `${fmt(b.surParcelle)} m² au sol, ${b.niveaux} niv., ${b.hauteur ? fmt(b.hauteur, 1) + ' m' : 'hauteur ?'}${b.usage ? ', ' + esc(b.usage) : ''}`).join(' ; ') : 'aucun'}</dd>
     <dt>Côtés sur rue</dt><dd>${S.edges.filter(e => e.type === 'voie').length} sur ${S.edges.length}</dd>
     ${S.ter ? `<dt>Altitude</dt><dd>${fmt(S.ter.zmin, 1)} à ${fmt(S.ter.zmax, 1)} m</dd>` : ''}
@@ -360,6 +370,31 @@ function vContraintes() {
     <dt>Servitudes</dt><dd>${esc([...new Set(S.gpu.sup.map(s => `${(s.properties.suptype || '').toUpperCase()} ${s.properties.nomsuplitt || ''}`.trim()))].join(', ') || 'aucune')}</dd>
     <dt>Prescriptions</dt><dd>${esc([...new Set(S.gpu.prescriptions.map(s => s.properties.libelle || s.properties.txt))].join(', ') || 'aucune')}</dd>
   </dl>${S.errors.length ? `<p class="err">${S.errors.map(esc).join('<br>')}</p>` : ''}</div>`;
+}
+
+const ANNEXES = { info_surf_02: 'ZAC', info_surf_04: "Déclaration d'utilité publique", info_surf_14: 'Bruit des infrastructures (isolation acoustique)', info_surf_16: 'Archéologie préventive', info_surf_17: 'Risque plomb', info_surf_27: "Plan d'exposition au bruit (aéroport)", info_surf_32: "Taxe d'aménagement", charte_archi: 'Charte architecturale', clotures: 'Clôtures', permis_demolir: 'Permis de démolir obligatoire', lisieres: 'Lisières des forêts', zh: 'Zones humides', znieff: 'ZNIEFF', liste_sup: "Liste des servitudes d'utilité publique", plan_sup: 'Plan des servitudes', oap: "Orientations d'aménagement (OAP)", padd: 'PADD', rapport: 'Rapport de présentation', reglement_graphique: 'Plan de zonage' };
+function annexeNom(f) { for (const [k, v] of Object.entries(ANNEXES)) if (f.includes(k)) return v; return f.replace(/^\d+_|_\d{8}\.pdf$/g, '').replace(/_/g, ' '); }
+function vAnnexes() {
+  const wm = S.gpu.details?.writingMaterials || {};
+  const files = Object.entries(wm).filter(([f]) => !/_reglement_\d|procedure/.test(f));
+  const pres = S.gpu.prescriptions, inf = S.gpu.infos || [];
+  if (!files.length && !pres.length && !inf.length) return '';
+  const lib = x => esc(x.properties.libelle || x.properties.txt || `type ${x.properties.typepsc || x.properties.typeinf}`);
+  return `<div class="card"><h2>Plan de zonage et annexes du PLU</h2>
+    <p style="margin:0 0 6px;font-size:14px"><b>Sur la parcelle</b> : ${[...pres.map(x => `${lib(x)} <span class="tag">prescription ${esc(x.properties.typepsc || '')}</span>`), ...inf.map(x => `${lib(x)} <span class="tag">information</span>`)].join(', ') || 'aucune prescription ni information graphique'}.</p>
+    ${files.length ? `<details><summary style="cursor:pointer;font-size:14px">${files.length} pièces du dossier de PLU à consulter</summary><ul class="l" style="margin-top:6px">${files.map(([f, u]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(annexeNom(f))}</a></li>`).join('')}</ul></details>` : ''}
+    <p class="hint">Les annexes s'appliquent à toute la commune : la pastille « sur la parcelle » ne liste que ce que le plan place sur ce terrain.</p></div>`;
+}
+const DEPUIS = m => m ? `${m.slice(5, 7)}/${m.slice(0, 4)}` : '';
+function vPermis() {
+  const P = S.permis;
+  if (!P) return `<div class="card"><h2>Permis et autorisations déposés</h2><p class="load">Recherche dans Sitadel…</p></div>`;
+  if (P.erreur) return `<div class="card"><h2>Permis et autorisations déposés</h2><p class="err">Sitadel indisponible : ${esc(P.erreur)}</p></div>`;
+  const li = x => `<li><b>${esc(x.type || '')} ${esc(x.nature.toLowerCase())}</b> ${DEPUIS(x.date)} · ${esc(x.etat)}${x.logements ? ` · ${x.logements} logement(s)` : ''}${x.surfHab ? ` · ${fmt(x.surfHab)} m² habitables` : ''}${x.surfLoc ? ` · ${fmt(x.surfLoc)} m² de locaux` : ''}${x.niveaux ? ` · ${x.niveaux} niveaux` : ''}${x.ext ? ' · extension' : ''}${x.surel ? ' · surélévation' : ''}<br><span class="hint">${esc(x.adresse)} · parcelle ${esc(x.parcelle)} · n° ${esc(x.numero || '')}${x.demandeur ? ' · ' + esc(x.demandeur) : ''}</span></li>`;
+  return `<div class="card"><h2>Permis et autorisations déposés</h2>
+    ${P.ici.length ? `<ul class="l">${P.ici.map(li).join('')}</ul>` : '<p style="margin:0;font-size:14px">Aucune autorisation enregistrée sur cette parcelle depuis 2013 (permis de construire, d\'aménager, de démolir, et déclarations créant des logements ou des locaux).</p>'}
+    ${P.rue.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:14px">Dernières autorisations dans la même rue (${P.rue.length})</summary><ul class="l" style="margin-top:6px">${P.rue.map(li).join('')}</ul></details>` : ''}
+    <p class="hint">Source : Sitadel (SDES), données ${esc(P.millesime)}. Les petites déclarations préalables sans création de surface n'y figurent pas.</p></div>`;
 }
 
 function vImplantation() {
@@ -373,7 +408,7 @@ function vImplantation() {
   <div class="card"><h2>Scénario affiché</h2><dl class="kv">
     <dt>Surface de plancher</dt><dd><b>${fmt(s.sdp)} m²</b></dd><dt>Niveaux</dt><dd>${s.niveaux} (R+${s.niveaux - 1}), ${fmt(s.hauteur, 1)} m</dd>
     <dt>Emprise au sol</dt><dd>${fmt(s.emprise)} m²${S.rules.ces ? ` sur ${fmt(S.parcelArea * S.rules.ces / 100)} m² autorisés` : ''}</dd>
-    <dt>Écart entre bâtiments</dt><dd>${fmt(s.gap, 1)} m</dd><dt>Zone au sol après reculs</dt><dd>${S.buildable ? fmt(turf.area(S.buildable)) : 0} m²</dd></dl>
+    ${s.gradins ? `<dt>Prospect sur rue</dt><dd>étages hauts en gradins (H ≤ ${S.rules.prospectVoie} × L + ${S.rules.prospectVoieAjout} m)</dd>` : ''}<dt>Écart entre bâtiments</dt><dd>${fmt(s.gap, 1)} m</dd><dt>Zone au sol après reculs</dt><dd>${S.buildable ? fmt(turf.area(S.buildable)) : 0} m²</dd></dl>
     <p class="hint">Méthode : la parcelle est réduite des reculs (rue, limites, cours d'eau, espaces boisés), puis remplie de bâtiments de ${fmt(S.rules.epaisseur)} m d'épaisseur espacés selon la règle de distance. On garde la meilleure orientation, et des variantes qui réduisent le terrassement ou laissent passer l'eau. Surface de plancher = emprise × niveaux × 0,9. Le calcul suppose le terrain libéré : le bâti existant${S.existant?.emprise ? ` (${fmt(S.existant.emprise)} m² au sol)` : ''} est comparé dans l'onglet Synthèse.</p></div>`;
 }
 

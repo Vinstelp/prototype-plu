@@ -83,7 +83,7 @@ export function footprintZone(parcel, edges, rules, exclusions = []) {
 
 // ---------- Implantations : barres de profondeur fixe, testées à plusieurs orientations ----------
 // rules : hauteur, ces (%), entreBatiments (m, peut valoir 'H/2'), epaisseur (m)
-export function scenarios(parcel, zone, rules, ter) {
+export function scenarios(parcel, zone, rules, ter, voies = []) {
   if (!zone) return [];
   const F = localFrame(parcel);
   const parcelArea = turf.area(parcel);
@@ -132,14 +132,67 @@ export function scenarios(parcel, zone, rules, ter) {
     const angleEau = ter ? Math.abs(((axeAz - ter.sensEau) % 180 + 180) % 180) : null;
     const barrage = ter ? Math.min(angleEau, 180 - angleEau) : null;
     const emprise = best.total;
+    const { etages, sdpBrute, niveauxMax } = gabaritEtages(blocs, niveaux, rules, voies);
     out.push({
-      orientation: deg, axeAz, blocs, emprise, niveaux, hauteur: H, gap,
-      sdp: emprise * niveaux * 0.9, // 10 % pour les murs et circulations communes
+      orientation: deg, axeAz, blocs, etages, emprise, niveaux: niveauxMax, hauteur: Math.min(H, niveauxMax * 3 + 0.5), gap,
+      gradins: niveauxMax > 0 && etages.some(e => e.recul),
+      sdp: sdpBrute * 0.9, // 10 % pour les murs et circulations communes
       terrassement: Math.round(terr), barrageEau: barrage,
       nbBlocs: blocs.length,
     });
   }
   return out;
+}
+
+// Prospect sur rue : à chaque niveau, la façade doit rester sous un plan incliné partant
+// de la façade d'en face (H ≤ ratio × L + ajout, puis 45° si ratio = 1). Les étages hauts reculent en gradins.
+function gabaritEtages(blocs, niveaux, rules, voies) {
+  const ratio = rules.prospectVoie || 0, ajout = rules.prospectVoieAjout || 0;
+  const etages = []; let sdpBrute = 0, niveauxMax = 0;
+  for (const b of blocs) {
+    for (let k = 0; k < niveaux; k++) {
+      const zTop = 3 * (k + 1);
+      let poly = b, recul = false;
+      if (ratio > 0) for (const v of voies) {
+        if (v.L == null) continue;
+        const d = (zTop - ajout) / ratio - v.L; // distance à la rue qu'il faut laisser à ce niveau
+        if (d <= 0) continue;
+        try {
+          const cut = turf.buffer(turf.lineString([v.A, v.B]), d, { units: 'meters', steps: 2 });
+          const r = turf.difference(turf.featureCollection([poly, cut]));
+          if (!r) { poly = null; break; }
+          if (turf.area(r) < turf.area(poly) - 0.5) recul = true;
+          poly = r;
+        } catch {}
+      }
+      const a = poly ? turf.area(poly) : 0;
+      if (a < 20) break;
+      etages.push({ poly, base: 3 * k, top: zTop, recul });
+      sdpBrute += a; niveauxMax = Math.max(niveauxMax, k + 1);
+    }
+  }
+  return { etages, sdpBrute, niveauxMax };
+}
+
+// Façade d'en face : pour chaque côté sur rue, distance jusqu'au premier bâtiment de l'autre côté (50 m au plus)
+export function voiesEnFace(parcel, edges, autour) {
+  const F = localFrame(parcel);
+  return edges.filter(e => e.type === 'voie').map(e => {
+    const [ax, ay] = F.toXY(e.A), [bx, by] = F.toXY(e.B);
+    const L = Math.hypot(bx - ax, by - ay); let nx = -(by - ay) / L, ny = (bx - ax) / L;
+    const mx = (ax + bx) / 2, my = (ay + by) / 2;
+    if (turf.booleanPointInPolygon(F.toLL([mx + 2 * nx, my + 2 * ny]), parcel)) { nx = -nx; ny = -ny; }
+    let best = null;
+    for (const t of [-0.3, 0, 0.3]) { // trois rayons le long du côté
+      const ox = mx + t * (bx - ax), oy = my + t * (by - ay);
+      const ray = turf.lineString([F.toLL([ox + 0.5 * nx, oy + 0.5 * ny]), F.toLL([ox + 50 * nx, oy + 50 * ny])]);
+      for (const b of autour) {
+        let pts; try { pts = turf.lineIntersect(ray, b).features; } catch { continue; }
+        for (const p of pts) { const [px, py] = F.toXY(p.geometry.coordinates); const d = Math.hypot(px - ox, py - oy); if (d > 3 && (best == null || d < best)) best = d; }
+      }
+    }
+    return { A: e.A, B: e.B, longueur: e.longueur, L: best == null ? null : Math.round(best * 10) / 10 };
+  });
 }
 
 function splitPolys(f) {

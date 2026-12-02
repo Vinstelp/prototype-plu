@@ -1,5 +1,5 @@
 // Rapport imprimable (2 à 5 pages) : Découverte, Scan ou Pro
-import { SOURCES } from './data.js?v=1796192667';
+import { SOURCES } from './data.js?v=1796193290';
 
 export function reportHTML(S, level, img, h) {
   const { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY } = h;
@@ -36,6 +36,8 @@ export function reportHTML(S, level, img, h) {
   ${cons.length ? `<table><tr><th>Gravité</th><th>Constat</th><th>Parade</th><th>Source</th></tr>
     ${cons.map(c => `<tr><td>${esc(c.gravite)}</td><td><b>${esc(c.titre)}</b><br>${esc(c.detail)}</td><td>${esc(c.parade || '—')}</td><td class="src">${esc(c.domaine)} · ${esc(c.source)}</td></tr>`).join('')}</table>`
     : '<p>Aucune contrainte bloquante ou majeure détectée.</p>'}
+  <h2>Autorisations déjà déposées</h2>
+  ${S.permis?.ici?.length ? `<ul>${S.permis.ici.map(x => `<li>${esc(x.type || '')} ${esc(x.nature.toLowerCase())}, ${esc(x.date || '')}, ${esc(x.etat)}${x.logements ? `, ${x.logements} logement(s)` : ''} <span class="src">(n° ${esc(x.numero || '')})</span></li>`).join('')}</ul>` : `<p>${S.permis?.erreur ? 'Sitadel indisponible lors de l\'analyse.' : 'Aucune autorisation enregistrée sur la parcelle depuis 2013 (Sitadel).'}</p>`}
   ${syn.conseils?.length ? `<h2>Conseils</h2><ul>${syn.conseils.slice(0, scan ? 10 : 4).map(c => `<li><b>${esc(c.conseil)}</b> ${esc(c.pourquoi)} <span class="src">(${esc(c.source)})</span></li>`).join('')}</ul>` : ''}`;
 
   if (scan) {

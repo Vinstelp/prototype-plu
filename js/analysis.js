@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796192667';
+import { askClaude } from './rules.js?v=1796193290';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -43,6 +43,44 @@ export function analyse(ctx) {
   if (er.length) add('Règlement', 'majeur', 'Emplacement réservé', "Une partie du terrain est réservée pour un équipement ou une voie : la collectivité peut l'acquérir.", 'PLU, emplacement réservé', "Retirer l'emprise réservée du projet ou utiliser le droit de délaissement.");
   const oap = gpu.prescriptions.filter(p => /OAP|orientation/i.test(`${p.properties.libelle} ${p.properties.txt}`));
   if (oap.length) add('Règlement', 'mineur', "Périmètre d'OAP", "Le projet doit être compatible avec les orientations d'aménagement du secteur (accès, densité, espaces verts).", 'PLU, OAP', "Lire l'OAP : elle impose souvent l'implantation ou les accès.");
+
+  // Prescriptions graphiques : tout ce que le plan place sur la parcelle
+  const libP = p => `${p.properties.libelle || ''} ${p.properties.txt || ''}`;
+  const remarq = gpu.prescriptions.filter(p => /patrimoin|remarquable|L\.?\s?151-1[89]|L\.?\s?123-1-5|à protéger|protégé|façade|bâti.*intérêt/i.test(libP(p)) || p.properties.typepsc === '07');
+  if (remarq.length) add('Patrimoine', 'majeur', `Élément remarquable protégé par le PLU : ${[...new Set(remarq.map(p => p.properties.libelle))].join(', ')}`,
+    "Le PLU protège un bâtiment, une façade, un mur, un arbre ou un ensemble paysager sur le terrain : démolition et transformation sont encadrées, souvent soumises à permis de démolir.",
+    'PLU, prescription graphique (L.151-19 ou L.151-23)', "Repérer précisément l'élément sur le plan de zonage et bâtir le projet autour, ou démontrer son absence d'intérêt avant toute démolition.");
+  const linImpl = gpu.prescriptions.filter(p => /recul|marge|alignement|implantation|polygone d.implantation|bande/i.test(libP(p)) && !remarq.includes(p) && !papag.includes(p));
+  if (linImpl.length) add('Règlement', 'majeur', `Règle d'implantation dessinée sur le plan : ${[...new Set(linImpl.map(p => p.properties.libelle))].join(', ')}`,
+    "Le plan de zonage fixe ici une marge de recul, un alignement ou un polygone d'implantation qui s'impose en plus du règlement écrit.", 'PLU, prescription graphique',
+    "Reporter la ligne du plan sur le relevé de géomètre avant d'esquisser.");
+  const autres = gpu.prescriptions.filter(p => !remarq.includes(p) && !linImpl.includes(p) && !papag.includes(p) && !er.includes(p) && !ebc.includes(p) && !/OAP|orientation/i.test(libP(p)));
+  for (const p of autres) add('Règlement', /inconstructib/i.test(libP(p)) ? 'majeur' : 'mineur', `Prescription du plan : ${p.properties.libelle || 'type ' + p.properties.typepsc}`,
+    /inconstructib/i.test(libP(p)) ? "Zone où le plan interdit de construire : elle est retirée de la surface constructible." : "À lire dans le règlement : elle peut ajouter une condition sur ce terrain.", `PLU, prescription ${p.properties.typepsc || ''}`);
+  for (const i of gpu.infos || []) add('Annexes', /bruit|PEB|exposition/i.test(i.properties.libelle || '') ? 'majeur' : 'mineur', `Information du PLU : ${i.properties.libelle || 'type ' + i.properties.typeinf}`,
+    "Périmètre reporté en annexe du PLU (ZAC, droit de préemption, bruit, archéologie…) qui peut ajouter une procédure ou une contrainte.", `PLU, information ${i.properties.typeinf || ''}`, "Ouvrir l'annexe correspondante dans l'onglet Contraintes.");
+
+  // Voisinage particulier : cimetière
+  const cim = (ctx.cimetieres || [])[0];
+  if (cim && cim.dist <= 50) add('Voisinage', rules.reculCimetiere > 0 ? 'majeur' : 'mineur', `Cimetière à ${cim.dist} m`,
+    rules.reculCimetiere > 0 ? `Le règlement impose un recul de ${rules.reculCimetiere} m le long du cimetière : cette bande est retirée de la surface constructible.` : "Certains PLU imposent un recul renforcé le long d'un cimetière (8 m ou plus au lieu de 3 m), et l'ABF ou la commune peuvent être vigilants sur les vues.",
+    'BD TOPO (IGN)' + (rules.reculCimetiere > 0 ? ' + règlement' : ''), rules.reculCimetiere > 0 ? "Placer jardins, stationnement ou locaux techniques dans la bande de recul." : "Chercher « cimetière » dans le règlement et saisir le recul dans l'onglet Règles s'il existe.");
+
+  // Historique des autorisations
+  const P = ctx.permis;
+  if (P?.ici?.length) {
+    const recent = P.ici[0];
+    add('Historique', 'info', `${P.ici.length} autorisation(s) déjà déposée(s) sur la parcelle`, P.ici.slice(0, 3).map(x => `${x.type || ''} ${x.nature.toLowerCase()} ${x.date || ''} (${x.etat})${x.logements ? `, ${x.logements} logement(s)` : ''}`).join(' ; ') + '.', 'Sitadel (SDES)',
+      recent.etat === 'autorisé' && recent.date >= String(new Date().getFullYear() - 3) ? "Un permis récent est peut-être encore valable : vérifier en mairie s'il peut être transféré ou modifié." : "Demander le dossier en mairie : il montre ce que la commune a déjà accepté sur ce terrain.");
+    if (P.ici.some(x => x.etat === 'annulé')) add('Historique', 'majeur', 'Une autorisation a été annulée sur cette parcelle', "Recours ou annulation passés : signe d'un voisinage ou d'une commune vigilants.", 'Sitadel (SDES)', "Récupérer le motif de l'annulation avant de redéposer.");
+  }
+
+  // Prospect sur rue
+  if (rules.prospectVoie > 0 && (ctx.voies || []).length) {
+    const v = ctx.voies.filter(x => x.L != null).sort((a, b) => a.L - b.L)[0];
+    if (v) { const hRue = rules.prospectVoie * v.L + (rules.prospectVoieAjout || 0);
+      if (hRue < rules.hauteur) add('Implantation', 'mineur', `La rue limite la hauteur en façade : ${fmt(hRue, 1)} m`, `Façade d'en face à ${fmt(v.L, 1)} m. Avec H ≤ ${rules.prospectVoie} × L + ${rules.prospectVoieAjout || 0} m, la façade sur rue ne dépasse pas ${fmt(hRue, 1)} m ; au-dessus, les étages reculent en gradins.`, 'Règlement + BD TOPO', "Reculer l'immeuble de la rue ou prévoir des attiques en retrait pour récupérer des niveaux."); }
+  }
 
   // --- Agent servitudes et patrimoine ---
   const types = new Set(gpu.sup.map(s => (s.properties.suptype || '').toUpperCase()));

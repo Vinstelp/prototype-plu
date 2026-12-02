@@ -17,6 +17,7 @@ export const SOURCES = {
   bdtopo: { nom: 'BD TOPO (IGN)', url: 'https://geoservices.ign.fr/bdtopo' },
   alti: { nom: 'RGE ALTI (IGN)', url: 'https://geoservices.ign.fr/rgealti' },
   dvf: { nom: 'DVF (Cerema, DGFiP)', url: 'https://apidf-preprod.cerema.fr/' },
+  sitadel: { nom: "Sitadel, autorisations d'urbanisme (SDES)", url: 'https://data.statistiques.developpement-durable.gouv.fr/' },
 };
 
 // ---------- Adresse et parcelle ----------
@@ -118,25 +119,84 @@ export async function coursDeau(lon, lat, rayonM = 300) {
 // ---------- Bâti existant sur la parcelle (BD TOPO) ----------
 export async function batiExistant(parcel) {
   const [w, so, e, n] = turf.bbox(parcel);
-  const url = `https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&OUTPUTFORMAT=application/json&COUNT=200&SRSNAME=EPSG:4326&BBOX=${w - 0.0003},${so - 0.0003},${e + 0.0003},${n + 0.0003},urn:ogc:def:crs:OGC:1.3:CRS84`;
+  const url = `https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&OUTPUTFORMAT=application/json&COUNT=200&SRSNAME=EPSG:4326&BBOX=${w - 0.0008},${so - 0.0006},${e + 0.0008},${n + 0.0006},urn:ogc:def:crs:OGC:1.3:CRS84`;
   const fc = await getJSON(url);
-  const out = [];
+  const out = [], autour = [];
   for (const f of fc.features || []) {
     let a = 0; try { const i = turf.intersect(turf.featureCollection([parcel, f])); a = i ? turf.area(i) : 0; } catch {}
-    if (a < 4) continue;
+    if (a < 4) { autour.push(f); continue; }
     const q = f.properties, total = turf.area(f);
     const niveaux = q.nombre_d_etages || (q.hauteur ? Math.max(1, Math.round(q.hauteur / 3)) : 1);
     out.push({ f, surParcelle: a, part: a / total, hauteur: q.hauteur, niveaux, logements: q.nombre_de_logements, usage: q.usage_1, annee: q.date_d_apparition });
   }
-  if (!out.length) return { batiments: [], emprise: 0, sdp: 0, logements: 0 };
+  if (!out.length) return { batiments: [], autour, emprise: 0, sdp: 0, logements: 0 };
   const emprise = out.reduce((s, b) => s + b.surParcelle, 0);
   return {
-    batiments: out, emprise,
+    batiments: out, autour, emprise,
     sdp: out.reduce((s, b) => s + b.surParcelle * b.niveaux * 0.85, 0),
     logements: out.reduce((s, b) => s + (b.part > 0.5 ? (b.logements || 0) : 0), 0),
     niveauxMax: Math.max(...out.map(b => b.niveaux)), hauteurMax: Math.max(...out.map(b => b.hauteur || 0)),
     usages: [...new Set(out.map(b => b.usage).filter(Boolean))],
   };
+}
+
+// ---------- Voisinage particulier : cimetières (BD TOPO), à 150 m ----------
+export async function cimetieres(parcel) {
+  const [w, so, e, n] = turf.bbox(parcel);
+  const url = `https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:cimetiere&OUTPUTFORMAT=application/json&COUNT=20&SRSNAME=EPSG:4326&BBOX=${w - 0.002},${so - 0.0014},${e + 0.002},${n + 0.0014},urn:ogc:def:crs:OGC:1.3:CRS84`;
+  const fc = await getJSON(url);
+  const ring = turf.polygonToLine(parcel); const rings = ring.type === 'FeatureCollection' ? ring.features : [ring];
+  return (fc.features || []).map(f => {
+    let d = Infinity;
+    try { if (turf.booleanIntersects(parcel, f)) d = 0; else for (const c of turf.coordAll(f)) for (const r of rings) d = Math.min(d, turf.pointToLineDistance(c, r, { units: 'meters' })); } catch {}
+    return { f, nom: f.properties.toponyme || 'cimetière', dist: Math.round(d) };
+  }).filter(c => c.dist <= 150).sort((a, b) => a.dist - b.dist);
+}
+
+// ---------- Autorisations d'urbanisme déposées (Sitadel, SDES, open data via l'API DiDo) ----------
+const DIDO = 'https://data.statistiques.developpement-durable.gouv.fr/dido/api/v1';
+const SITADEL = [
+  { rid: '8b35affb-55fc-4c1f-915b-7750f974446a', nature: 'Logements', num: 'NUM_DAU', type: 'TYPE_DAU', etat: 'ETAT_DAU' },
+  { rid: 'f8f0700f-806c-40a7-83b1-f21cf507e7c4', nature: 'Locaux', num: 'NUM_DAU', type: 'TYPE_DAU', etat: 'ETAT_DAU' },
+  { rid: '1a9a2f0c-56fe-4e69-84a7-fbbda2121f02', nature: 'Démolition', num: 'NUM_PD', type: null, etat: 'ETAT_PD', defType: 'PD' },
+  { rid: '96883f50-538b-41f9-a059-c6eb97e6a23a', nature: 'Aménagement', num: 'NUM_PA', type: null, etat: 'ETAT_PA', defType: 'PA' },
+];
+export const ETATS = { 2: 'autorisé', 4: 'annulé', 5: 'travaux commencés', 6: 'travaux terminés' };
+let millesime = null;
+async function lastMillesime() {
+  if (millesime) return millesime;
+  try { const j = await getJSON(`${DIDO}/datasets/6513f0189d7d312c80ec5b5b`); millesime = j.datafiles[0].millesimes.map(m => m.millesime).sort().pop(); }
+  catch { millesime = '2026-10'; }
+  return millesime;
+}
+export async function permis(parcel, adresse) {
+  const q = parcel.properties, mil = await lastMillesime();
+  const sec = q.section.replace(/^0+/, ''), num = parseInt(q.numero, 10);
+  const norm = x => (x || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const m = /^(\d+)\s*(?:bis|ter|[a-z])?\s+(.+?)(?:\s+\d{5}.*)?$/i.exec(adresse || '');
+  const voie = m ? norm(m[2]) : null, numVoie = m ? m[1] : null;
+  const ici = [], rue = [];
+  await Promise.all(SITADEL.map(async f => {
+    for (let page = 1; page <= 4; page++) {
+      const j = await getJSON(`${DIDO}/datafiles/${f.rid}/rows?millesime=${mil}&pageSize=100&page=${page}&COMM=eq:${q.code_insee}&SEC_CADASTRE1=eq:${encodeURIComponent(sec)}`);
+      for (const r of j.data || []) {
+        let surParcelle = false;
+        for (let i = 1; i <= 25 && r['SEC_CADASTRE' + i]; i++) if (r['SEC_CADASTRE' + i].replace(/^0+/, '') === sec && parseInt(r['NUM_CADASTRE' + i], 10) === num) surParcelle = true;
+        const memeAdresse = voie && norm(r.ADR_LIBVOIE_TER).includes(voie) && norm(r.ADR_NUM_TER).split(' ')[0] === numVoie;
+        const item = {
+          nature: f.nature, type: (f.type && r[f.type]) || f.defType, numero: r[f.num], etat: ETATS[r[f.etat]] || '', date: r.DPC_AUT,
+          adresse: `${r.ADR_NUM_TER || ''} ${r.ADR_LIBVOIE_TER || ''}`.trim(), parcelle: `${r.SEC_CADASTRE1 || ''} ${r.NUM_CADASTRE1 || ''}`,
+          logements: r.NB_LGT_TOT_CREES, surfHab: r.SURF_HAB_CREEE, surfLoc: r.SURF_LOC_CREEE, niveaux: r.NB_NIV_MAX, demandeur: r.DENOM_DEM, surfaceTerrain: r.SUPERFICIE_TERRAIN,
+          ext: r.I_EXTENSION, surel: r.I_SURELEVATION, lgtDemolis: r.NB_LGT_DEMOLIS,
+        };
+        if (surParcelle || memeAdresse) ici.push(item);
+        else if (voie && norm(r.ADR_LIBVOIE_TER).includes(voie)) rue.push(item);
+      }
+      if (!j.data || j.data.length < 100) break;
+    }
+  }));
+  const tri = (a, b) => (b.date || '').localeCompare(a.date || '');
+  return { ici: ici.sort(tri), rue: rue.sort(tri).slice(0, 8), millesime: mil };
 }
 
 // ---------- Relief : grille d'altitudes sur l'emprise de la parcelle ----------
