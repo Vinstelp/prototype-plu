@@ -75,6 +75,35 @@
 .rp-page img { max-width: 100%; border: 1px solid var(--pl); margin-top: 6pt; }
 .rp-mini { break-before: auto; }
 
+/* ---- Note de synthèse (page 1 des rapports) ---- */
+.nt { font-size: 9pt; }
+.nt + .planche { break-before: page; }
+.nt-head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3pt solid var(--po); padding-bottom: 5pt; }
+.nt-em { font-size: 8pt; text-transform: uppercase; letter-spacing: .06em; color: var(--pm); }
+.nt-t { font: 300 20pt/1.1 var(--serif, Georgia, serif); }
+.nt-off { font: 600 8pt var(--sans, system-ui, sans-serif); text-transform: uppercase; letter-spacing: .05em; background: var(--po); color: #fff; padding: 2pt 5pt; vertical-align: 4pt; }
+.nt-cl { text-align: right; font-size: 8.6pt; color: var(--pm); }
+.nt-ref { margin: 5pt 0 7pt; font-weight: 600; }
+.nt-obj { padding: 5pt 8pt; background: #faf6f1; border-left: 4pt solid var(--pk); font-size: 8.6pt; }
+.nt-kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6pt; margin: 8pt 0 2pt; }
+.nt-kpi > div { border: 1px solid var(--pl); border-top: 3pt solid var(--pk); padding: 5pt 6pt; }
+.nt-kpi b { display: block; font: 300 15pt/1.15 var(--serif, Georgia, serif); }
+.nt-kpi b.rp-v-g, .nt-kpi b.rp-v-o, .nt-kpi b.rp-v-r { font: 600 9.5pt var(--sans, system-ui, sans-serif); text-transform: uppercase; color: #fff; padding: 3pt 4pt; display: inline-block; margin: 2pt 0 3pt; }
+.nt-kpi span { font-size: 7.8pt; color: var(--pm); }
+.nt-c { list-style: none; padding: 0 !important; margin: 0; }
+.nt-c li { display: grid; grid-template-columns: 105pt 1fr; gap: 8pt; padding: 4pt 0; border-bottom: 1px solid var(--pl); }
+.nt-c li > span { font-weight: 600; font-size: 8.4pt; text-transform: uppercase; letter-spacing: .02em; color: var(--pm); }
+.nt-r { color: var(--pr); } .nt-o { color: var(--po); }
+.nt ol { margin: 0; padding-left: 14pt; }
+.nt li { margin-bottom: 2pt; }
+.nt-ex { margin-top: 6pt; padding: 4pt 8pt 5pt; border: 1px dashed var(--pm); }
+.nt-ex h3 { margin-top: 2pt !important; }
+.nt-ex ul { columns: 2; column-gap: 16pt; }
+.nt-conc { margin-top: 8pt; padding: 6pt 8pt; border-left: 4pt solid var(--po); background: #faf6f1; font: 400 10.5pt/1.4 var(--serif, Georgia, serif); }
+.nt-src { margin-top: 6pt; }
+.bl-cmp td:not(:first-child), .bl-cmp th:not(:first-child) { text-align: right; white-space: nowrap; }
+.bl-cmp tr.tot td { border-top: 1.5px solid var(--pk); }
+
 /* ---- Aperçu à l'écran ---- */
 .pl-apercu { overflow-x: auto; border: 1px solid var(--line, #d3cfc7); margin-top: 12px; background: #fff; }
 .pl-apercu .planche, .pl-apercu .rp-page { width: 1050px; padding: 14px; box-sizing: border-box; }

@@ -1,11 +1,110 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796228032';
-import { plancheHTML, plan, axo, permisRecent } from './planche.js?v=1796228032';
-import { axeTexte } from './parti.js?v=1796228032';
+import { SOURCES, refTexte } from './data.js?v=1796228618';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796228618';
+import { axeTexte } from './parti.js?v=1796228618';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
+
+// Bilan de chaque scénario, côte à côte (onglet Bilan et rapport Pro)
+export function tableauBilans(S, esc, fmt) {
+  const cols = (S.picks || []).map((p, i) => ({ p, b: S.bilans?.[i], i })).filter(x => x.b);
+  if (!cols.length) return '';
+  const k = v => `${fmt(v / 1000)} k€`;
+  const L = (lab, f, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}><td>${lab}</td>${cols.map(x => `<td>${f(x.b, x.p)}</td>`).join('')}</tr>`;
+  return `<table class="rp-t2 b bl-cmp"><tr><th></th>${cols.map(x => `<th>${'ABCDEF'[x.i]} · ${esc(x.p.label)}${x.i === S.selIdx ? ' (affiché)' : ''}</th>`).join('')}</tr>
+    ${L('Programme', (b, p) => b.typo === 'maisons' ? `${b.nbLog} maison${b.nbLog > 1 ? 's' : ''}` : `${b.nbLog} logements en collectif`)}
+    ${L('Surface de plancher', (b, p) => `${fmt(p.sdp)} m²`)}
+    ${L('Prix de vente', b => `${fmt(b.prixNeuf)} €/m²`)}
+    ${L('Chiffre d\'affaires HT', b => k(b.caHT))}
+    ${L('Construction', b => '− ' + k(b.bati + b.parking))}
+    ${L('VRD et raccordements', b => '− ' + k(b.vrd))}
+    ${L('Honoraires, taxe, frais, marge', b => '− ' + k(b.honoTech + b.ta + b.moa + b.com + b.fin + b.marge))}
+    ${L('<b>Charge foncière (prix max du terrain)</b>', b => `<b>${b.alerte === 'non-rentable' ? 'non rentable' : k(b.prixTerrain)}</b>`, 'tot')}
+    ${L('Soit par m² de terrain', b => b.prixTerrain > 0 ? `${fmt(b.prixTerrain / S.parcelArea)} €/m²` : '—')}
+  </table>`;
+}
+
+// Note de synthèse d'une page, en tête de chaque rapport (sauf la planche seule) :
+// objet, chiffres clés, constats principaux, lecture volumétrique, priorités, limites, sources.
+const ORDRE = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
+export function noteHTML(S, level, h) {
+  const { esc, fmt } = h;
+  const p = S.parcel.properties, z = S.zone?.properties, d = S.gpu?.details, R = S.rules;
+  const date = new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  const syn = S.synthAI || S.synth || {};
+  const P = S.partiIA || S.parti || {};
+  const ri = P.recoIdx >= 0 ? P.recoIdx : S.selIdx, reco = S.picks?.[ri];
+  const pa = permisRecent(S);
+  const nb = (p.numeros || [p.numero]).length;
+  const rnu = ['cc', 'rnu'].includes(R.origine);
+  const doc = S.gpu?.cc ? 'Carte communale, règles du RNU' : S.gpu?.rnu ? "Règlement national d'urbanisme (RNU)" : d?.title ? d.title.replace(/Plan Local d'Urbanisme/i, 'PLU').slice(0, 80) : (S.gpu?.docs?.[0]?.du_type || 'Document non trouvé');
+  const tri = l => [...l].sort((a, b) => ORDRE[a.gravite] - ORDRE[b.gravite]);
+  const pris = new Set();
+  const de = (doms, max, filtre = c => c.gravite !== 'info') => tri(S.constats.filter(c => doms.includes(c.domaine) && filtre(c))).filter(c => !pris.has(c) && pris.add(c)).slice(0, max);
+  const titres = l => l.map(c => `${c.gravite === 'bloquant' ? '<b class="nt-r">' : c.gravite === 'majeur' ? '<b class="nt-o">' : '<b>'}${esc(c.titre)}</b>`).join(' ; ');
+  // 1. Urbanisme et gabarit
+  const regle = rnu ? `hauteur ${fmt(R.hauteur, 1)} m à justifier par les voisins (R111-28), ${R.reculLimites ? `${fmt(R.reculLimites, 1)} m des limites (R111-17)` : 'implantation possible sur les limites (R111-17)'}, H ≤ L sur rue (R111-16)`
+    : `hauteur ${fmt(R.hauteur, 1)} m, emprise ${R.ces ? R.ces + ' %' : 'non limitée'}, recul rue ${fmt(R.reculVoie, 1)} m, limites ${fmt(R.reculLimites, 1)} m`;
+  const urb = de(['Règlement', 'Implantation', 'Croisement'], 2);
+  const l1 = `${esc(doc)}${z?.libelle && !S.gpu?.rnu ? `, ${S.gpu?.cc ? 'secteur' : 'zone'} ${esc(z.libelle)}` : ''}. Gabarit retenu : ${esc(regle)}.${urb.length ? ' ' + titres(urb) + '.' : ''}`;
+  // 2. Environnement et risques
+  const env = de(['Eau', 'Risques', 'Relief', 'Nature'], 3);
+  const l2 = env.length ? titres(env) + '.' : 'Aucun risque notable relevé dans les bases publiques (Géorisques, INPN).';
+  // 3. Patrimoine et servitudes
+  const pat = de(['Patrimoine', 'Servitudes'], 3, () => true);
+  const l3 = pat.length ? titres(pat) + '.' : 'Aucune servitude patrimoniale ni monument protégé à proximité.';
+  // 4. Autorisations
+  const hist = de(['Historique', 'Existant'], 2, c => c.gravite !== 'info' || c.domaine === 'Existant');
+  const l4 = `${pa ? `<b>${esc(pa.type)} n° ${esc(pa.numero || '')}</b> accordé le ${esc(pa.date)} : ${pa.logements || 1} logement(s), ${fmt(pa.surfHab)} m²${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain déclaré` : ''}.` : S.permis?.ici?.length ? `${S.permis.ici.length} autorisation(s) depuis 2013, la dernière : ${esc(S.permis.ici[0].type || '')} ${esc(S.permis.ici[0].nature.toLowerCase())} (${esc(S.permis.ici[0].etat)}, ${esc(S.permis.ici[0].date || '')}).` : S.permis?.erreur ? 'Base Sitadel indisponible au moment de l\'étude.' : 'Aucune autorisation enregistrée sur le terrain depuis 2013 (Sitadel).'}${hist.length ? ' ' + titres(hist) + '.' : ''}`;
+  // lecture volumétrique
+  const sc = [];
+  if (pa) sc.push(`<b>Permis accordé</b> : ${fmt(pa.surfHab)} m², la référence déjà acceptée par la commune.`);
+  const ordre = [ri, S.picks.findIndex(x => x.cle === 'maisons'), ...S.picks.map((_, i) => i)].filter((i, k, a) => i >= 0 && a.indexOf(i) === k).slice(0, 3);
+  for (const j of ordre) { const x = S.picks[j], b = S.bilans?.[j];
+    sc.push(`<b>${x.cle === 'maisons' ? 'Individuel groupé' : x.cle === 'surface' ? 'Volume compact' : esc(x.label)}${j === ri ? ' (retenu)' : ''}</b> : ${x.cle === 'maisons' ? `${x.nbBlocs} maison${x.nbBlocs > 1 ? 's' : ''}, ` : `${x.nbBlocs} bâtiment${x.nbBlocs > 1 ? 's' : ''}, `}${fmt(x.sdp)} m² de plancher sur ${x.niveaux} niveau${x.niveaux > 1 ? 'x' : ''}${level === 'pro' && b ? `, charge foncière ${b.alerte === 'non-rentable' ? 'négative' : `≈ ${fmt(b.prixTerrain / 1000)} k€`}` : ''}.`); }
+  // priorités : parades des points forts, puis les vérifications de base
+  const prio = [];
+  if (pa) prio.push('Récupérer le plan de masse et les coupes du permis accordé.');
+  for (const c of tri(S.constats.filter(c => (c.gravite === 'bloquant' || c.gravite === 'majeur') && c.parade))) { const t = c.parade.split(/(?<=\.)\s/)[0]; if (!prio.includes(t)) prio.push(t); if (prio.length >= 4) break; }
+  prio.push('Faire vérifier les limites et la surface par un géomètre (le cadastre est indicatif).');
+  if (S.ter?.pente >= 3 || eauCatnat(S).length) prio.push('Relevé topographique et repérage des écoulements sur place.');
+  prio.push("Confirmer en mairie l'accès, la desserte et la capacité des réseaux (eau, assainissement, électricité).");
+  const exclus = level === 'pro' ? null : [
+    ...(level === 'decouverte' ? ['le détail des règles, des contraintes et de leurs parades', 'la volumétrie argumentée scénario par scénario'] : []),
+    'le bilan promoteur et la charge foncière admissible', 'les prix de marché (DVF) et la rentabilité par scénario', 'les coûts de construction, de VRD et de raccordement',
+    "l'avis d'un architecte, d'un géomètre ou de l'administration (certificat d'urbanisme)"];
+  const verdictCls = /défavorable/.test(syn.verdict || '') ? 'rp-v-r' : /difficile|conditions/.test(syn.verdict || '') ? 'rp-v-o' : 'rp-v-g';
+  const intitule = level === 'decouverte' ? 'Note de découverte' : level === 'scan' ? 'Étude de faisabilité' : 'Étude de faisabilité et bilan';
+  const phrase = String(syn.synthese || '').split(/(?<=[.!?])\s/).slice(0, 2).join(' ');
+  return `<section class="rp-page nt">
+    <div class="nt-head"><div><div class="nt-em">${esc(h.emetteur || 'Pré-étude de faisabilité')}</div><div class="nt-t">${intitule}${level === 'decouverte' ? ' <span class="nt-off">note offerte</span>' : ''}</div></div>
+      <div class="nt-cl">${h.client ? `Pour <b>${esc(h.client)}</b><br>` : ''}${date}</div></div>
+    <div class="nt-ref">${esc(p.nom_com)} (${esc(p.code_dep)}) · ${esc(refTexte(p))}${S.label && !/^\d{5}\s/.test(S.label) ? ' · ' + esc(S.label) : ''}</div>
+    <div class="nt-obj"><b>Objet.</b> Première lecture des possibilités de construire sur ce terrain, à partir des données publiques (cadastre, document d'urbanisme, risques, patrimoine, autorisations). Elle sert à décider s'il faut aller plus loin ; elle ne vaut ni certificat d'urbanisme, ni avis d'architecte, ni plan de géomètre.</div>
+    <div class="nt-kpi">
+      <div><b>${nb}</b><span>parcelle${nb > 1 ? 's' : ''} étudiée${nb > 1 ? 's' : ''}</span></div>
+      <div><b>${fmt(S.parcelArea)} m²</b><span>de terrain (cadastre)</span></div>
+      <div><b>${reco ? fmt(reco.sdp) + ' m²' : '—'}</b><span>de plancher possible${reco ? ` (${reco.cle === 'maisons' ? `${reco.nbBlocs} maisons` : `R+${reco.niveaux - 1}`})` : ''}</span></div>
+      ${pa ? `<div><b>${fmt(pa.surfHab)} m²</b><span>au permis accordé (${esc(pa.date)})</span></div>` : `<div><b class="${verdictCls}">${esc(syn.verdict || '—')}</b><span>avis d'ensemble</span></div>`}
+    </div>
+    <h3>Constats principaux</h3>
+    <ul class="nt-c">
+      <li><span>Urbanisme et gabarit</span>${l1}</li>
+      <li><span>Environnement et risques</span>${l2}</li>
+      <li><span>Patrimoine et servitudes</span>${l3}</li>
+      <li><span>Autorisations</span>${l4}</li>
+    </ul>
+    <div class="rp-2">
+      <div><h3>Lecture volumétrique</h3><ul>${sc.map(x => `<li>${x}</li>`).join('')}</ul><p class="src">Scénarios illustratifs, dessinés sur la planche jointe.</p></div>
+      <div><h3>Priorités avant d'aller plus loin</h3><ol>${prio.slice(0, 6).map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>
+    </div>
+    ${exclus ? `<div class="nt-ex"><h3>Ce que cette ${level === 'decouverte' ? 'note' : 'étude'} ne comprend pas</h3><ul>${exclus.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${level === 'decouverte' ? '<p class="src">Ces éléments font l\'objet de l\'étude complète.</p>' : ''}</div>` : ''}
+    <div class="nt-conc"><b>En résumé.</b> ${esc(phrase || (reco ? `Environ ${fmt(reco.sdp)} m² de plancher paraissent possibles, sous réserve des points ci-dessus.` : 'Aucune construction neuve ne paraît possible avec les règles retenues.'))}</div>
+    <p class="src nt-src">Sources : cadastre et BD TOPO (IGN), Géoportail de l'Urbanisme${rnu ? ', Légifrance (Code de l\'urbanisme, R111-16 à R111-28)' : ''}, Géorisques, INPN, Atlas des patrimoines, Sitadel (SDES)${S.etudes?.length ? `, étude publique ${esc(S.etudes[0].auteurs.split(',')[0] || '')} ${esc(String(S.etudes[0].annee || ''))}` : ''}${level === 'pro' ? ', DVF (DGFiP, Cerema)' : ''}. Données consultées le ${date}. Pré-étude automatique : elle oriente, elle ne présume pas de l'accord de la commune.</p>
+  </section>`;
+}
 
 export function reportHTML(S, level, img, h) {
   const { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom } = h;
@@ -23,6 +122,8 @@ export function reportHTML(S, level, img, h) {
 
   let html = S.picks ? plancheHTML(S) : '';
   if (level === 'planche') return html;
+  html = noteHTML(S, level, h) + html; n = 2;
+  if (level === 'decouverte') return html;
 
   // ---- Page 2 : avis et parti d'aménagement ----
   const verdictCls = /défavorable/.test(syn.verdict) ? 'rp-v-r' : /difficile|conditions/.test(syn.verdict) ? 'rp-v-o' : 'rp-v-g';
@@ -42,7 +143,6 @@ export function reportHTML(S, level, img, h) {
     ${P.arbitrages?.length || P.a_eviter?.length ? `<div class="rp-2">
       ${P.arbitrages?.length ? `<div class="rp-box"><h3>Arbitrages</h3><ul>${P.arbitrages.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>` : '<div></div>'}
       ${P.a_eviter?.length ? `<div class="rp-box rp-box-r"><h3>À éviter</h3><ul>${P.a_eviter.map(a => `<li><b>${esc(a.erreur)}</b> : ${esc(a.pourquoi)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}`);
-  if (level === 'decouverte') return html + sources();
 
   // ---- Page 3 : volumétrie et scénarios ----
   const max = Math.max(0, ...S.picks.map(x => x.sdp)), pente = S.ter?.pente || 0;
@@ -102,11 +202,18 @@ export function reportHTML(S, level, img, h) {
       ${row(`Prix de vente (${esc(b.prixSource)})`, `${fmt(b.prixNeuf)} €/m²`)}
       ${row('Chiffre d\'affaires HT', k(b.caHT))}
       ${row(`Marge (${b.P.marge} %)`, '− ' + k(b.marge))}
-      ${row(`Travaux (${fmt(b.P.coutTravauxM2)} €/m², ${b.places} places)`, '− ' + k(b.travaux))}
+      ${row(b.typo === 'maisons' ? `Construction (${b.nbLog} maisons, ${fmt(b.P.coutMaisonM2)} €/m²)` : `Construction (${fmt(b.P.coutTravauxM2)} €/m²${b.places ? `, ${b.places} places` : ''})`, '− ' + k(b.bati + b.parking))}
+      ${row(b.typo === 'maisons' ? `VRD et raccordements (${fmt(b.P.vrdLot)} € par maison)` : `VRD et raccordements (${b.P.vrdCollectifPct} % des travaux)`, '− ' + k(b.vrd))}
       ${row('Honoraires, taxe d\'aménagement, gestion, frais', '− ' + k(b.honoTech + b.ta + b.moa + b.com + b.fin))}
       ${row('<b>Prix maximum du terrain, hors frais</b>', `<b>${b.alerte === 'non-rentable' ? 'non rentable à ce prix' : k(b.prixTerrain)}</b>`)}</table>
       ${b.alerte === 'improbable' ? '<p class="src">Prix de terrain improbable : les règles retenues surestiment sans doute le volume.</p>' : b.alerte === 'regles-defaut' ? '<p class="src">Volume calculé sur des règles non lues : ordre de grandeur.</p>' : ''}
-      <p class="src">Indicatif, hors démolition, dépollution et fondations spéciales. Marché DVF à 600 m${S.dvf?.appartements ? ` : appartements anciens ${fmt(S.dvf.appartements.median)} €/m² (${S.dvf.appartements.n} ventes)` : ''}${S.dvf?.appartementsNeufs ? `, neuf ${fmt(S.dvf.appartementsNeufs.median)} €/m²` : ''}.</p>` : '<p>Bilan impossible : pas de surface constructible ou pas de prix de référence.</p>'}` : ''}
+      <p class="src">Indicatif, hors démolition, dépollution et fondations spéciales. Marché DVF à ${S.dvf?.rayon > 600 ? `${fmt(S.dvf.rayon / 1000, 1)} km (élargi faute de ventes à proximité)` : '600 m'}${S.dvf?.appartements ? ` : appartements anciens ${fmt(S.dvf.appartements.median)} €/m² (${S.dvf.appartements.n} ventes)` : ''}${S.dvf?.appartementsNeufs ? `, neuf ${fmt(S.dvf.appartementsNeufs.median)} €/m²` : ''}${S.dvf?.maisons ? `${S.dvf?.appartements ? ',' : ' :'} maisons ${fmt(S.dvf.maisons.median)} €/m² (${S.dvf.maisons.n} ventes)` : ''}.</p>
+      ${(S.bilans || []).filter(Boolean).length > 1 ? `<h3>Bilan des scénarios comparés</h3>${tableauBilans(S, esc, fmt)}<p class="src">Individuel groupé vendu en maisons (stationnement sur la parcelle), les autres scénarios en collectif.</p>` : ''}
+      ${S.lotissement ? `<h3>Variante : vendre des lots à bâtir</h3><table class="rp-t2">
+        ${row(`${S.lotissement.nbLots} lots d'environ ${fmt(S.lotissement.surfLot)} m² (DVF terrains à bâtir : ${fmt(S.lotissement.ref.median)} €/m², ${S.lotissement.ref.n} ventes)`, `${k(S.lotissement.prixLot)} le lot`)}
+        ${row('Chiffre d\'affaires HT', k(S.lotissement.ca))}
+        ${row('Viabilisation, VRD, études, frais et marge', '− ' + k(S.lotissement.vrd + S.lotissement.etudes + S.lotissement.frais + S.lotissement.marge))}
+        ${row('<b>Prix maximum du terrain, hors frais</b>', `<b>${S.lotissement.prixTerrain > 0 ? k(S.lotissement.prixTerrain) : 'non rentable'}</b>`)}</table>` : ''}` : '<p>Bilan impossible : pas de surface constructible ou pas de prix de référence dans un rayon de 6 km. Saisir un prix de vente dans l\'onglet Bilan.</p>'}` : ''}
     ${syn.conseils?.length ? `<h3>Conseils</h3><ul>${syn.conseils.slice(0, 8).map(c => `<li><b>${esc(c.conseil)}</b> ${esc(c.pourquoi)} <span class="src">${esc(c.source)}</span></li>`).join('')}</ul>` : ''}
     <h3>Relecture : points à vérifier</h3>
     ${S.relIA ? `<p>${esc(S.relIA.resume)} <span class="src">Relecture Claude, confiance ${esc(S.relIA.confiance)}</span></p>` : '<p class="src">Contrôles de cohérence automatiques.</p>'}

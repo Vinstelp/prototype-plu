@@ -1,7 +1,7 @@
 // Planche de synthèse d'une page (paysage) : plan des contraintes, enveloppe 3D, scénarios, vigilance.
 // Tout est dessiné en SVG à partir des géométries, pour s'imprimer net sans dépendre de la carte.
-import { localFrame } from './geo.js?v=1796228032';
-import { refTexte } from './data.js?v=1796228032';
+import { localFrame } from './geo.js?v=1796228618';
+import { refTexte } from './data.js?v=1796228618';
 
 const C = { bleu: '#0e4c6e', ciel: '#9fd3ef', vert: '#7cbf7a', orange: '#e0752d', gris: '#8d939b', grisC: '#c9cdd2', eau: '#1f6fd1', rouge: '#c8371e' };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -170,17 +170,7 @@ export function plancheHTML(S) {
     : `hauteur ${fmt(R.hauteur, 1)} m, emprise ${R.ces ? R.ces + ' %' : 'non limitée'}, recul rue ${fmt(R.reculVoie, 1)} m, limites ${fmt(R.reculLimites, 1)} m, pleine terre ${R.pleineTerre} %${R.prospectVoie ? `, prospect H ≤ ${R.prospectVoie}×L + ${R.prospectVoieAjout} m` : ''}.`;
   const risqueEau = eauCatnat(S);
   const doutes = (S.relIA?.doutes || S.controles || []).filter(x => x.gravite !== 'faible').slice(0, 3);
-  // ce que le client doit nous transmettre, déduit des manques
-  const tr = [];
-  if (S.gpu?.cc) tr.push('Un extrait de la carte communale et les éventuelles prescriptions locales.');
-  if (risqueEau.length || S.ter?.pente >= 2 || S.eau?.some(e => e.dist <= 50)) tr.push('Toute information sur le ruissellement : étude, zonage pluvial, préconisations.');
-  if (/graphique|plan des hauteurs|défaut/i.test(S.rules.hauteurSource || '')) tr.push('La hauteur autorisée lue sur le plan des hauteurs du PLU (ou un certificat d\'urbanisme).');
-  if (S.ter?.pente >= 4 || S.ter?.denivele >= 2) tr.push(`Un relevé topographique (pente de ${fmt(S.ter.pente, 1)} %, ${fmt(S.ter.denivele, 1)} m de dénivelé estimés).`);
-  else tr.push('Un relevé de géomètre (limites, niveaux, réseaux) pour caler l\'implantation.');
-  if (S.gpu?.sup?.some(s => /^ac/i.test(s.properties.suptype || ''))) tr.push("Tout échange déjà eu avec l'Architecte des Bâtiments de France.");
-  if (ex?.sdp >= 40) tr.push('Les plans et l\'occupation du bâtiment existant (baux, logements occupés).');
-  if (S.constats.some(c => /attente|OAP/i.test(c.titre))) tr.push("L'orientation d'aménagement (OAP) du secteur et l'avis de la mairie sur le projet attendu.");
-  tr.splice(5); tr.push('Vos objectifs : programme, nombre de logements, budget, calendrier.');
+  const tr = aTransmettre(S);
   return `<div class="planche">
   <div class="pl-head"><div class="pl-t">Simulation du gabarit constructible</div>
     <div class="pl-s">${esc(p.nom_com)} (${esc(p.code_dep)}) · ${esc(rue || 'parcelle')} · ${esc(refTexte(p))} · ${fmt(S.parcelArea)} m² · ${date}</div></div>
@@ -218,6 +208,23 @@ export function plancheHTML(S) {
   <div class="pl-warn">Croquis de principe : ni plan de géomètre, ni validation du droit à construire</div>
   <div class="pl-src">Sources : cadastre et BD TOPO (IGN), Géoportail de l'Urbanisme, Géorisques, RGE ALTI, DVF, Sitadel. Données consultées le ${date}.</div>
 </div>`;
+}
+
+
+// Ce que le client doit nous transmettre, déduit des manques
+export function aTransmettre(S) {
+  const ex = S.existant, risqueEau = eauCatnat(S);
+  const tr = [];
+  if (S.gpu?.cc) tr.push('Un extrait de la carte communale et les éventuelles prescriptions locales.');
+  if (risqueEau.length || S.ter?.pente >= 2 || S.eau?.some(e => e.dist <= 50)) tr.push('Toute information sur le ruissellement : étude, zonage pluvial, préconisations.');
+  if (/graphique|plan des hauteurs|défaut/i.test(S.rules.hauteurSource || '')) tr.push('La hauteur autorisée lue sur le plan des hauteurs du PLU (ou un certificat d\'urbanisme).');
+  if (S.ter?.pente >= 4 || S.ter?.denivele >= 2) tr.push(`Un relevé topographique (pente de ${fmt(S.ter.pente, 1)} %, ${fmt(S.ter.denivele, 1)} m de dénivelé estimés).`);
+  else tr.push('Un relevé de géomètre (limites, niveaux, réseaux) pour caler l\'implantation.');
+  if (S.gpu?.sup?.some(s => /^ac/i.test(s.properties.suptype || ''))) tr.push("Tout échange déjà eu avec l'Architecte des Bâtiments de France.");
+  if (ex?.sdp >= 40) tr.push('Les plans et l\'occupation du bâtiment existant (baux, logements occupés).');
+  if (S.constats.some(c => /attente|OAP/i.test(c.titre))) tr.push("L'orientation d'aménagement (OAP) du secteur et l'avis de la mairie sur le projet attendu.");
+  tr.splice(5); tr.push('Vos objectifs : programme, nombre de logements, budget, calendrier.');
+  return tr;
 }
 
 // Feuille de style de la planche, chargée une seule fois

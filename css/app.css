@@ -191,3 +191,6 @@ dialog input{width:100%;margin:6px 0 14px}
   input,select{font-size:16px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+table.bl-cmp th{font-size:12px;text-align:right;padding:4px 0 4px 10px;font-weight:600}
+table.bl-cmp td:not(:first-child){text-align:right;white-space:nowrap;padding-left:10px}
+table.bl-cmp tr.tot td{border-top:1.5px solid currentColor}

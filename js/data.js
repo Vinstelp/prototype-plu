@@ -342,14 +342,14 @@ export async function permis(parcel, adresse) {
       let j; try { j = await getJSON(url); } catch { try { await new Promise(r => setTimeout(r, 1200)); j = await getJSON(url); } catch { echecs.push(f.nature); break; } }
       for (const r of j.data || []) {
         if (cpArr && r.ADR_CODPOST_TER && String(r.ADR_CODPOST_TER).padStart(5, '0') !== cpArr && !(cpArr === '75016' && String(r.ADR_CODPOST_TER) === '75116')) continue; // autre arrondissement
-        let surParcelle = false;
-        for (let i = 1; i <= 25 && r['SEC_CADASTRE' + i]; i++) if (r['SEC_CADASTRE' + i].replace(/^0+/, '') === sec && nums.includes(parseInt(r['NUM_CADASTRE' + i], 10))) surParcelle = true;
+        let surParcelle = false; const couvre = [];
+        for (let i = 1; i <= 25 && r['SEC_CADASTRE' + i]; i++) if (r['SEC_CADASTRE' + i].replace(/^0+/, '') === sec && nums.includes(parseInt(r['NUM_CADASTRE' + i], 10))) { surParcelle = true; couvre.push(parseInt(r['NUM_CADASTRE' + i], 10)); }
         const memeAdresse = voie && norm(r.ADR_LIBVOIE_TER).includes(voie) && norm(r.ADR_NUM_TER).split(' ')[0] === numVoie;
         const item = {
           nature: f.nature, type: (f.type && r[f.type]) || f.defType, numero: r[f.num], etat: ETATS[r[f.etat]] || '', date: r.DPC_AUT,
           adresse: `${r.ADR_NUM_TER || ''} ${r.ADR_LIBVOIE_TER || ''}`.trim(), parcelle: `${r.SEC_CADASTRE1 || ''} ${r.NUM_CADASTRE1 || ''}`,
           logements: r.NB_LGT_TOT_CREES, surfHab: r.SURF_HAB_CREEE, surfLoc: r.SURF_LOC_CREEE, niveaux: r.NB_NIV_MAX, demandeur: r.DENOM_DEM, surfaceTerrain: r.SUPERFICIE_TERRAIN,
-          ext: r.I_EXTENSION, surel: r.I_SURELEVATION, lgtDemolis: r.NB_LGT_DEMOLIS,
+          ext: r.I_EXTENSION, surel: r.I_SURELEVATION, lgtDemolis: r.NB_LGT_DEMOLIS, couvre: [...new Set(couvre)],
         };
         if (surParcelle || memeAdresse) ici.push(item);
         else if (voie && norm(r.ADR_LIBVOIE_TER).includes(voie)) rue.push(item);
@@ -400,23 +400,62 @@ export async function reliefGrid(parcel, n = 12) {
 // ---------- Prix (DVF) ----------
 // DVF ne couvre ni l'Alsace-Moselle (livre foncier) ni Mayotte
 export const horsDVF = dep => ['57', '67', '68', '976'].includes(String(dep));
+// Statistiques de prix à partir des mutations DVF (ventes d'un seul bien)
+function statsDVF(all) {
+  const rows = all.filter(p => p.libnatmut === 'Vente' && p.nblocmut === 1 && +p.sbati >= 15 && +p.valeurfonc > 10000);
+  const peu = [];
+  const med = v => { v.sort((a, b) => a - b); const q = f => v[Math.min(v.length - 1, Math.floor(f * v.length))]; return { n: v.length, median: Math.round(q(0.5)), p25: Math.round(q(0.25)), p75: Math.round(q(0.75)) }; };
+  const stat = (filter) => {
+    const v = rows.filter(filter).map(p => +p.valeurfonc / +p.sbati).filter(x => x > 300 && x < 30000);
+    if (v.length < 10) { if (v.length) peu.push(v.length); return null; } // moins de 10 ventes : médiane pas fiable
+    return med(v);
+  };
+  // terrains à bâtir (lots) : prix au m² de terrain et prix d'un lot
+  const tab = all.filter(p => p.libnatmut === 'Vente' && /TYPE TAB/.test(p.libtypbien) && +p.sterr >= 150 && +p.sterr <= 3000 && +p.valeurfonc > 3000);
+  const terrains = tab.length >= 5 ? { ...med(tab.map(p => +p.valeurfonc / +p.sterr)), lot: med(tab.map(p => +p.valeurfonc)).median, surface: med(tab.map(p => +p.sterr)).median } : null;
+  return {
+    appartements: stat(p => /APPARTEMENT/.test(p.libtypbien)),
+    appartementsNeufs: stat(p => /APPARTEMENT/.test(p.libtypbien) && p.vefa),
+    maisons: stat(p => /MAISON/.test(p.libtypbien)),
+    terrains, peuDeVentes: peu.length ? Math.max(...peu) : 0,
+  };
+}
+
 export async function dvf(lon, lat, rayonM = 600) {
   const d = rayonM / 111000, dl = d / Math.cos(lat * Math.PI / 180);
   const an = new Date().getFullYear() - 3;
   const url = `https://apidf-preprod.cerema.fr/dvf_opendata/geomutations/?in_bbox=${lon - dl},${lat - d},${lon + dl},${lat + d}&anneemut_min=${an}&page_size=500`;
   let j; try { j = await getJSON(url); } catch { await new Promise(r => setTimeout(r, 1500)); j = await getJSON(url); } // service parfois lent : un second essai
-  const rows = (j.features || []).map(f => f.properties).filter(p => p.libnatmut === 'Vente' && p.nblocmut === 1 && +p.sbati >= 15 && +p.valeurfonc > 10000);
-  const peu = [];
-  const stat = (filter) => {
-    const v = rows.filter(filter).map(p => +p.valeurfonc / +p.sbati).filter(x => x > 300 && x < 30000).sort((a, b) => a - b);
-    if (v.length < 10) { if (v.length) peu.push(v.length); return null; } // moins de 10 ventes : médiane pas fiable
-    const q = f => v[Math.min(v.length - 1, Math.floor(f * v.length))];
-    return { n: v.length, median: Math.round(q(0.5)), p25: Math.round(q(0.25)), p75: Math.round(q(0.75)) };
-  };
+  return { ...statsDVF((j.features || []).map(f => f.properties)), depuis: an, total: j.count, rayon: rayonM };
+}
+
+// En village, 600 m ne suffisent pas. L'API refuse les grandes emprises : on prend alors les ventes
+// de la commune, puis des communes voisines par distance croissante (jusqu'à 10 km), jusqu'à 10 ventes.
+export async function dvfElargi(lon, lat, insee, dep) {
+  const r = await dvf(lon, lat, 600);
+  if (r.appartements || r.maisons || !insee || !dep) return r;
+  const an = r.depuis;
+  let communes = [];
+  try {
+    const l = await getJSON(`https://geo.api.gouv.fr/departements/${dep}/communes?fields=code,nom,centre`);
+    communes = l.filter(c => c.centre).map(c => ({ ...c, km: turf.distance([lon, lat], c.centre.coordinates) })).filter(c => c.km <= 10 || c.code === insee).sort((a, b) => (a.code === insee ? -1 : b.code === insee ? 1 : a.km - b.km)).slice(0, 12);
+  } catch { communes = [{ code: insee, nom: '', km: 0 }]; }
+  const rows = [], vues = [];
+  let st = null;
+  for (let i = 0; i < communes.length; i += 3) {
+    const lot = communes.slice(i, i + 3);
+    const res = await Promise.allSettled(lot.map(c => getJSON(`https://apidf-preprod.cerema.fr/dvf_opendata/mutations/?code_insee=${c.code}&anneemut_min=${an}&page_size=500`)));
+    res.forEach((x, k) => { if (x.status === 'fulfilled') { rows.push(...(x.value.results || [])); vues.push(lot[k]); } });
+    st = statsDVF(rows);
+    if ((st.maisons || st.appartements) && st.terrains) break;
+  }
+  if (!st) return r;
+  // on garde les prix à 600 m s'ils existaient, et on complète avec le secteur
+  const km = Math.max(1, ...vues.map(c => c.km));
   return {
-    appartements: stat(p => /APPARTEMENT/.test(p.libtypbien)),
-    appartementsNeufs: stat(p => /APPARTEMENT/.test(p.libtypbien) && p.vefa),
-    maisons: stat(p => /MAISON/.test(p.libtypbien)),
-    depuis: an, total: j.count, peuDeVentes: peu.length ? Math.max(...peu) : 0,
+    appartements: r.appartements || st.appartements, appartementsNeufs: r.appartementsNeufs || st.appartementsNeufs,
+    maisons: r.maisons || st.maisons, terrains: r.terrains || st.terrains,
+    depuis: an, total: rows.length, peuDeVentes: st.peuDeVentes, rayon: r.appartements || r.maisons ? 600 : Math.round(km * 1000),
+    communes: vues.map(c => c.nom).filter(Boolean),
   };
 }

@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796228032';
+import { askClaude } from './rules.js?v=1796228618';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -158,6 +158,13 @@ export function analyse(ctx) {
     const recent = P.ici[0];
     add('Historique', 'info', `${P.ici.length} autorisation(s) déjà déposée(s) sur la parcelle`, P.ici.slice(0, 3).map(x => `${x.type || ''} ${x.nature.toLowerCase()} ${x.date || ''} (${x.etat})${x.logements ? `, ${x.logements} logement(s)` : ''}`).join(' ; ') + '.', 'Sitadel (SDES)',
       recent.etat === 'autorisé' && recent.date >= String(new Date().getFullYear() - 3) ? "Un permis récent est peut-être encore valable : vérifier en mairie s'il peut être transféré ou modifié." : "Demander le dossier en mairie : il montre ce que la commune a déjà accepté sur ce terrain.");
+    // permis sur une partie seulement de l'unité foncière : le reste n'a pas été instruit
+    const nums = ctx.nums || [];
+    const pc = P.ici.find(x => x.type === 'PC' && x.surfHab > 0 && x.couvre?.length);
+    if (pc && nums.length > 1 && pc.couvre.length < nums.length) {
+      const hors = nums.filter(n => !pc.couvre.includes(n));
+      add('Historique', 'mineur', `Le permis n° ${pc.numero || '?'} ne couvre que ${pc.couvre.length > 1 ? 'les parcelles' : 'la parcelle'} ${pc.couvre.join(', ')}`, `${fmt(pc.surfHab)} m² autorisés${pc.surfaceTerrain ? ` sur ${fmt(pc.surfaceTerrain)} m² de terrain déclaré` : ''}. ${hors.length > 1 ? 'Les parcelles' : 'La parcelle'} ${hors.join(', ')} ${hors.length > 1 ? 'ne sont pas rattachées' : "n'est pas rattachée"} à cette autorisation : leur constructibilité reste à démontrer.`, 'Sitadel (SDES)', 'Récupérer le plan de masse du permis pour voir ce qui reste libre, et vérifier la maîtrise foncière des autres parcelles.');
+    }
     if (P.ici.some(x => x.etat === 'annulé')) add('Historique', 'majeur', 'Une autorisation a été annulée sur cette parcelle', "Recours ou annulation passés : signe d'un voisinage ou d'une commune vigilants.", 'Sitadel (SDES)', "Récupérer le motif de l'annulation avant de redéposer.");
   }
 
@@ -221,7 +228,7 @@ export function analyse(ctx) {
   if (ru?.traverse) add('Eau', 'majeur', `Un axe de ruissellement traverse le terrain (bassin amont ≈ ${String(ru.axeProche.bassin_ha).replace('.', ',')} ha)`, "Calculé sur le relief : l'eau de pluie converge vers un talweg qui passe sur le terrain.", 'RGE ALTI (IGN), calcul des écoulements', "Laisser ce passage libre (jardin, noue), implanter les bâtiments de part et d'autre et surélever les seuils.");
   else if (ru?.axeProche) add('Eau', 'mineur', `Axe de ruissellement à ${ru.axeProche.distance} m du terrain`, "Calculé sur le relief : un talweg passe tout près, l'eau peut déborder vers le terrain lors d'un orage.", 'RGE ALTI (IGN), calcul des écoulements', 'Vérifier sur place le sens des écoulements et protéger le côté exposé.');
   if (ru?.cuvetteProche) add('Eau', 'mineur', 'Point bas (cuvette) sur ou près du terrain', "L'eau peut y stagner après un orage.", 'RGE ALTI (IGN), calcul des écoulements', "Ne pas implanter de logement au point bas, y prévoir un bassin ou une noue d'infiltration.");
-  for (const e of (ctx.etudes || []).slice(0, 2)) add('Eau', 'info', `Étude publique : ${e.titre}`, `${e.auteurs ? e.auteurs + ', ' : ''}${e.annee || ''}. À lire pour situer le terrain par rapport aux zones touchées.`, `HAL : ${e.url}`);
+  for (const e of (ctx.etudes || []).slice(0, 2)) add('Eau', cn.length ? 'mineur' : 'info', `${cn.length ? 'Ruissellement documenté sur la commune' : 'Étude publique'} : ${e.titre}`, `${e.auteurs ? e.auteurs + ', ' : ''}${e.annee || ''}. À lire pour situer le terrain par rapport aux zones touchées.`, `HAL : ${e.url}`);
 
   const rga = risques.rga?.codeExposition;
   if (rga === '3') add('Risques', 'majeur', 'Argiles : exposition forte', "Retrait-gonflement des argiles : étude géotechnique obligatoire à la vente du terrain et fondations adaptées.", 'Géorisques, RGA', "Commander une étude G1 tôt et budgéter des fondations plus profondes.");
@@ -354,20 +361,40 @@ export const DEFAULT_BILAN = {
   coutPlaceSousSol: 25000, partSousSol: 1, honorairesTech: 10, honorairesMOA: 5, commercialisation: 4, financier: 2,
   valeurTA: 892, tauxTA: 5, marge: 8, fraisAcquisition: 7.5,
   prixSocialM2: 2300, // prix de vente HT d'un logement social à un bailleur (VEFA), €/m² habitable
+  vrdCollectifPct: 4, // VRD, branchements et raccordements d'un immeuble, en % des travaux
+  coutMaisonM2: 1400, // maison neuve en individuel groupé, €/m² SDP
+  vrdLot: 18000, // par maison : voirie interne, réseaux, branchements eau, électricité, assainissement
+  primeNeufMaison: 15, // une maison neuve se vend plus cher que la médiane de l'ancien (%)
 };
 
+// typo : 'maisons' (individuel groupé, nbLots maisons) ou 'collectif'
 export function bilan(sdp, rules, prixDVF, idf, p = {}) {
   const P = { ...DEFAULT_BILAN, valeurTA: idf ? 1011 : 892, ...Object.fromEntries(Object.entries(p).filter(([k, v]) => k in DEFAULT_BILAN && v != null)) };
-  const prixNeuf = P.prixNeufM2 || (prixDVF?.appartementsNeufs?.median) || (prixDVF?.appartements?.median ? Math.round(prixDVF.appartements.median * 1.2) : null);
+  const ou = prixDVF?.rayon > 600 ? ` à moins de ${fmt(prixDVF.rayon / 1000, 1)} km` : '';
+  const mais = p.typo === 'maisons';
+  let prixNeuf, prixSource;
+  if (P.prixNeufM2) { prixNeuf = P.prixNeufM2; prixSource = 'saisi'; }
+  else if (mais && prixDVF?.maisons) { prixNeuf = Math.round(prixDVF.maisons.median * (1 + P.primeNeufMaison / 100)); prixSource = `médiane DVF des maisons + ${P.primeNeufMaison} % pour le neuf (${prixDVF.maisons.n} ventes${ou})`; }
+  else if (prixDVF?.appartementsNeufs) { prixNeuf = prixDVF.appartementsNeufs.median; prixSource = `médiane DVF des ventes en VEFA (${prixDVF.appartementsNeufs.n} ventes${ou})`; }
+  else if (prixDVF?.appartements) { prixNeuf = Math.round(prixDVF.appartements.median * 1.2); prixSource = `médiane DVF de l'ancien + 20 % (${prixDVF.appartements.n} ventes${ou})`; }
+  else if (prixDVF?.maisons) { prixNeuf = Math.round(prixDVF.maisons.median * 1.1); prixSource = `pas assez de ventes d'appartements : médiane DVF des maisons + 10 % (${prixDVF.maisons.n} ventes${ou})`; }
   if (!sdp || !prixNeuf) return null;
-  const shab = sdp * P.shabRatio, nbLog = Math.max(1, Math.round(shab / P.tailleLogement));
+  const typo = mais ? 'maisons' : 'collectif';
+  const shab = sdp * (mais ? 0.9 : P.shabRatio);
+  const nbLog = mais ? Math.max(1, p.nbLots || Math.round(shab / 100)) : Math.max(1, Math.round(shab / P.tailleLogement));
   const partSoc = Math.min(100, Math.max(0, rules.logementSocial || 0)) / 100;
   const shabSoc = shab * partSoc, shabLibre = shab - shabSoc;
   const caTTC = shabLibre * prixNeuf + shabSoc * P.prixSocialM2 * 1.1, caHT = shabLibre * prixNeuf / 1.2 + shabSoc * P.prixSocialM2;
-  const places = Math.ceil(nbLog * (rules.stationnement || 0));
-  const travaux = sdp * P.coutTravauxM2 + places * P.partSousSol * P.coutPlaceSousSol;
+  // maisons : stationnement sur la parcelle (garage ou place extérieure), pas de sous-sol
+  const places = mais ? 0 : Math.ceil(nbLog * (rules.stationnement || 0));
+  const bati = mais ? sdp * P.coutMaisonM2 : sdp * P.coutTravauxM2;
+  const parking = places * P.partSousSol * P.coutPlaceSousSol;
+  const vrd = mais ? nbLog * P.vrdLot : (bati + parking) * P.vrdCollectifPct / 100;
+  const travaux = bati + parking + vrd;
   const honoTech = travaux * P.honorairesTech / 100;
-  const ta = sdp * P.valeurTA * (P.tauxTA + 2.5) / 100; // part communale + départementale (2,5 %)
+  // taxe d'aménagement : abattement de 50 % sur les 100 premiers m² de chaque résidence principale
+  const baseTA = mais ? sdp - Math.min(sdp, nbLog * 100) * 0.5 : sdp;
+  const ta = baseTA * P.valeurTA * (P.tauxTA + 2.5) / 100; // part communale + départementale (2,5 %)
   const moa = caHT * P.honorairesMOA / 100, com = caHT * P.commercialisation / 100, fin = caHT * P.financier / 100;
   const marge = caHT * P.marge / 100;
   const charge = caHT - marge - travaux - honoTech - ta - moa - com - fin;
@@ -378,9 +405,24 @@ export function bilan(sdp, rules, prixDVF, idf, p = {}) {
   else if (p.parcelArea && prixTerrain / p.parcelArea > Math.max(3000, prixNeuf * 1.5)) alerte = 'improbable';
   else if (p.reglesParDefaut) alerte = 'regles-defaut';
   return {
-    P, prixNeuf, shab, shabSoc, nbLog, places, caTTC, caHT, travaux, honoTech, ta, moa, com, fin, marge, charge, prixTerrain, alerte,
-    prixSource: P.prixNeufM2 ? 'saisi' : prixDVF?.appartementsNeufs ? `médiane DVF des ventes en VEFA (${prixDVF.appartementsNeufs.n} ventes)` : `médiane DVF de l'ancien + 20 % (${prixDVF.appartements.n} ventes)`,
+    P, typo, prixNeuf, shab, shabSoc, nbLog, places, caTTC, caHT, bati, parking, vrd, travaux, honoTech, ta, moa, com, fin, marge, charge, prixTerrain, alerte, prixSource,
+    rayon: prixDVF?.rayon || null,
   };
+}
+
+// Variante rurale : diviser en lots à bâtir et les vendre viabilisés (prix DVF des terrains à bâtir)
+export function lotissement(nbLots, parcelArea, prixDVF, p = {}) {
+  const T = prixDVF?.terrains; if (!T || !nbLots || nbLots < 2) return null;
+  const P = { ...DEFAULT_BILAN, ...Object.fromEntries(Object.entries(p).filter(([k, v]) => k in DEFAULT_BILAN && v != null)) };
+  const surfLot = parcelArea * 0.85 / nbLots; // 15 % pour la voirie et les espaces communs
+  const prixLot = Math.min(T.median * surfLot, T.lot * 1.6); // borné : un grand lot ne se vend pas au prorata
+  const ca = nbLots * prixLot / 1.2 * 1.05; // TVA sur la marge, approchée
+  const vrd = nbLots * P.vrdLot;
+  const etudes = ca * 0.08; // géomètre, bureau d'études, permis d'aménager
+  const frais = ca * 0.06; // commercialisation, frais financiers
+  const marge = ca * 0.10;
+  const charge = ca - vrd - etudes - frais - marge;
+  return { nbLots, surfLot, prixLot, ca, vrd, etudes, frais, marge, charge, prixTerrain: charge / (1 + P.fraisAcquisition / 100), ref: T };
 }
 
 // ---------- Orchestrateur IA et juge ----------

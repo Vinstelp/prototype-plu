@@ -38,7 +38,7 @@ export const RNU_RULES = {
 
 // RNU (et cartes communales, qui renvoient au RNU) : règles déduites des articles R111-16, R111-17 et R111-28
 // et de la hauteur moyenne des bâtiments voisins (BD TOPO)
-export function rnuRules(existant, cc, dens) {
+export function rnuRules(existant, cc, dens, aire) {
   const hs = (existant?.autour || []).map(f => f.properties.hauteur).filter(h => h >= 2.5 && h <= 40);
   const moy = hs.length ? hs.reduce((a, b) => a + b, 0) / hs.length : null;
   const H = moy ? Math.min(15, Math.max(7, Math.round(moy * 2) / 2)) : 9;
@@ -48,9 +48,10 @@ export function rnuRules(existant, cc, dens) {
     hauteurSource: `RNU art. R111-28 : pas plus haut que la moyenne des constructions voisines${moy ? ` (BD TOPO : ${hs.length} bâtiments autour, ${moy.toFixed(1).replace('.', ',')} m en moyenne${moy < 7 ? ' ; 7 m retenus au minimum, soit une maison R+1' : ''})` : ' (pas de voisin mesuré, 9 m retenus)'} : hauteur à justifier`,
     ces: 0, cesSource: "RNU : pas d'emprise maximale",
     // R111-17 : on peut bâtir sur la limite séparative. Dans un village serré (bâti mitoyen autour), c'est la règle de fait.
-    ...(dens && dens.n50 >= 8
+    // Sur un grand terrain (plus de 1 500 m²), on ne suppose pas la mitoyenneté : on garde la règle de distance.
+    ...(dens && dens.n50 >= 8 && !(aire > 1500)
       ? { reculLimites: 0, reculLimitesSource: `RNU art. R111-17 : construction sur la limite séparative admise ; village dense (${dens.n50} bâtiments à moins de 50 m, BD TOPO), implantation en mitoyenneté retenue. Sinon D ≥ max(3 m, H/2)` }
-      : { reculLimites: Math.max(3, H / 2), reculLimitesSource: `RNU art. R111-17 : D ≥ max(3 m, H/2), soit ${Math.max(3, H / 2)} m, ou construction sur la limite (non retenue ici, bâti peu dense)` }),
+      : { reculLimites: Math.max(3, H / 2), reculLimitesSource: `RNU art. R111-17 : D ≥ max(3 m, H/2), soit ${Math.max(3, H / 2)} m, ou construction sur la limite (non retenue ici, ${aire > 1500 && dens?.n50 >= 8 ? `grand terrain de ${Math.round(aire)} m² : la mitoyenneté reste possible sur les côtés déjà bâtis` : 'bâti peu dense'})` }),
     reculVoie: 0, reculVoieSource: "RNU art. R111-16 : pas de recul imposé, mais la hauteur ne dépasse pas la distance à l'alignement opposé",
     prospectVoie: 1, prospectVoieAjout: 0, prospectVoieSource: "RNU art. R111-16 : H ≤ L (distance à l'alignement opposé)",
     pleineTerre: 0, pleineTerreSource: 'RNU : pas de minimum',

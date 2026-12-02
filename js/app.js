@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796228032';
-import * as Geo from './geo.js?v=1796228032';
-import * as R from './rules.js?v=1796228032';
-import * as A from './analysis.js?v=1796228032';
-import * as RL from './relecture.js?v=1796228032';
-import { reportHTML } from './report.js?v=1796228032';
-import * as PA from './parti.js?v=1796228032';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796228032';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796228032';
+import * as D from './data.js?v=1796228618';
+import * as Geo from './geo.js?v=1796228618';
+import * as R from './rules.js?v=1796228618';
+import * as A from './analysis.js?v=1796228618';
+import * as RL from './relecture.js?v=1796228618';
+import { reportHTML, tableauBilans } from './report.js?v=1796228618';
+import * as PA from './parti.js?v=1796228618';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796228618';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796228618';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -247,7 +247,7 @@ async function run(parcel, label, membres, opts = {}) {
   labelP.then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
   const [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr, large, etu, dens, nat] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
-    D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat), D.batiExistant(parcel), D.cimetieres(parcel), D.patrimoineProche(parcel),
+    D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvfElargi(lon, lat, parcel.properties.code_insee, parcel.properties.code_dep), D.batiExistant(parcel), D.cimetieres(parcel), D.patrimoineProche(parcel),
     D.reliefLarge(lon, lat), D.etudes(parcel.properties.nom_com), D.densiteBati(parcel), D.nature(parcel),
   ]);
   if (id !== runId) return;
@@ -267,7 +267,7 @@ async function run(parcel, label, membres, opts = {}) {
   if (S.existant?.batiments?.length) src('existant').setData(turf.featureCollection(S.existant.batiments.map(b => b.f)));
   src('eau').setData(turf.featureCollection(S.eau.map(e => e.f)));
   drawFlow();
-  if (S.gpu.rnu || S.gpu.cc) { S.rules = R.rnuRules(S.existant, S.gpu.cc, S.densite); S.rulesState = S.gpu.cc ? 'cc' : 'rnu'; }
+  if (S.gpu.rnu || S.gpu.cc) { S.rules = R.rnuRules(S.existant, S.gpu.cc, S.densite, S.parcelArea); S.rulesState = S.gpu.cc ? 'cc' : 'rnu'; }
   recompute();
   status('Données collectées. Lecture du règlement…', 45);
   await readReglement(false);
@@ -352,9 +352,14 @@ function recompute() {
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature });
+  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
-  S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, { ...S.bilanP, parcelArea: S.parcelArea, reglesParDefaut: ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2 });
+  const parDefaut = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2;
+  // un bilan par scénario : individuel groupé en maisons, le reste en collectif
+  S.bilans = S.bloque ? [] : S.picks.map(pk => A.bilan(pk.sdp, r, S.dvf, S.idf, { ...S.bilanP, parcelArea: S.parcelArea, reglesParDefaut: parDefaut, typo: pk.cle === 'maisons' ? 'maisons' : 'collectif', nbLots: pk.cle === 'maisons' ? pk.nbBlocs : null }));
+  S.bilan = S.bilans[S.selIdx] || null;
+  const pm = S.picks.find(x => x.cle === 'maisons');
+  S.lotissement = S.bloque || !pm ? null : A.lotissement(pm.nbBlocs, S.parcelArea, S.dvf, S.bilanP);
   S.synth = A.localSynthese(S.constats, S.picks[S.selIdx] || S.picks[0], S.bilan, S.existant);
   parti(); // second passage : le programme dépend du bilan
   try { S.controles = RL.controles(S); } catch (e) { S.controles = [{ gravite: 'faible', point: 'Contrôles interrompus', pourquoi: e.message, source: 'Relecteur' }]; }
@@ -693,12 +698,22 @@ function vImplantation() {
     <p class="hint">Méthode : la parcelle est réduite des reculs (rue, limites, cours d'eau, espaces boisés), puis remplie de bâtiments de ${fmt(S.rules.epaisseur)} m d'épaisseur espacés selon la règle de distance. On garde la meilleure orientation, et des variantes qui réduisent le terrassement ou laissent passer l'eau. Surface de plancher = emprise × niveaux × 0,9. Le calcul suppose le terrain libéré : le bâti existant${S.existant?.emprise ? ` (${fmt(S.existant.emprise)} m² au sol)` : ''} est comparé dans l'onglet Synthèse.</p></div>`;
 }
 
-const BILAN_FIELDS = [['prixNeufM2', 'Prix de vente neuf (€/m² habitable)'], ['prixSocialM2', 'Prix de vente des logements sociaux au bailleur (€ HT/m²)'], ['coutTravauxM2', 'Coût des travaux (€/m² SDP)'], ['coutPlaceSousSol', 'Coût d\'une place en sous-sol (€)'], ['partSousSol', 'Part des places en sous-sol (0 à 1)'], ['tauxTA', 'Taux communal de taxe d\'aménagement (%)'], ['marge', 'Marge visée (% du CA HT)']];
+const lotHTML = L => `<table class="b">
+    <tr><td>${L.nbLots} lots d'environ ${fmt(L.surfLot)} m² (15 % du terrain pour la voirie)</td><td>${fmt(L.prixLot / 1000)} k€ le lot</td></tr>
+    <tr><td>Prix de référence : terrains à bâtir DVF, ${fmt(L.ref.median)} €/m² (${L.ref.n} ventes, lot médian ${fmt(L.ref.surface)} m² à ${fmt(L.ref.lot / 1000)} k€)</td><td></td></tr>
+    <tr><td>Chiffre d'affaires HT</td><td>${fmt(L.ca / 1000)} k€</td></tr>
+    <tr><td>− Viabilisation, VRD et raccordements</td><td>${fmt(L.vrd / 1000)} k€</td></tr>
+    <tr><td>− Géomètre, études, permis d'aménager (8 %)</td><td>${fmt(L.etudes / 1000)} k€</td></tr>
+    <tr><td>− Commercialisation et frais (6 %), marge (10 %)</td><td>${fmt((L.frais + L.marge) / 1000)} k€</td></tr>
+    <tr class="tot"><td>Prix maximum du terrain (hors frais)</td><td>${L.prixTerrain > 0 ? fmt(L.prixTerrain / 1000) + ' k€' : 'non rentable'}</td></tr></table>
+  <p class="hint">En village, c'est souvent l'opération la plus réaliste : l'aménageur viabilise et vend des terrains, chaque acquéreur fait construire sa maison.</p>`;
+const lire = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+const BILAN_FIELDS = [['prixNeufM2', 'Prix de vente neuf (€/m² habitable)'], ['prixSocialM2', 'Prix de vente des logements sociaux au bailleur (€ HT/m²)'], ['coutTravauxM2', 'Coût des travaux en collectif (€/m² SDP)'], ['coutMaisonM2', 'Coût de construction d\'une maison (€/m² SDP)'], ['vrdLot', 'VRD et raccordements par maison (€)'], ['vrdCollectifPct', 'VRD et raccordements en collectif (% des travaux)'], ['coutPlaceSousSol', 'Coût d\'une place en sous-sol (€)'], ['partSousSol', 'Part des places en sous-sol (0 à 1)'], ['tauxTA', 'Taux communal de taxe d\'aménagement (%)'], ['marge', 'Marge visée (% du CA HT)']];
 function vBilan() {
   const b = S.bilan, d = S.dvf;
   const mk = D.horsDVF(S.parcel.properties.code_dep) ? "DVF ne couvre pas ce département (Alsace-Moselle, livre foncier, ou Mayotte) : saisissez un prix de vente ci-dessous." : !d ? 'Prix DVF indisponible (service injoignable) : saisissez un prix de vente ci-dessous.' : d.appartements ? `Appartements anciens : médiane ${fmt(d.appartements.median)} €/m² (${d.appartements.n} ventes, ${fmt(d.appartements.p25)} à ${fmt(d.appartements.p75)})` : `Moins de 10 ventes d'appartements autour${d?.peuDeVentes ? ` (${d.peuDeVentes})` : ''} : pas de prix de référence fiable, saisissez-en un ci-dessous.`;
   return `
-  <div class="card"><h2>Marché (DVF, ventes depuis ${d?.depuis || '—'} à moins de 600 m)</h2><p style="margin:0;font-size:14px">${esc(mk)}${d?.appartementsNeufs ? `<br>Ventes en VEFA (neuf) : médiane ${fmt(d.appartementsNeufs.median)} €/m² (${d.appartementsNeufs.n} ventes)` : ''}${d?.maisons ? `<br>Maisons : médiane ${fmt(d.maisons.median)} €/m² (${d.maisons.n} ventes)` : ''}</p></div>
+  <div class="card"><h2>Marché (DVF, ventes depuis ${d?.depuis || '—'} à moins de ${d?.rayon > 600 ? fmt(d.rayon / 1000, 1) + ' km' : '600 m'})</h2>${d?.rayon > 600 ? `<p class="hint" style="margin:0 0 6px">Trop peu de ventes à 600 m : la recherche a été élargie à ${fmt(d.rayon / 1000, 1)} km. Le prix reflète le secteur, pas la rue.</p>` : ''}<p style="margin:0;font-size:14px">${esc(mk)}${d?.appartementsNeufs ? `<br>Ventes en VEFA (neuf) : médiane ${fmt(d.appartementsNeufs.median)} €/m² (${d.appartementsNeufs.n} ventes)` : ''}${d?.maisons ? `<br>Maisons : médiane ${fmt(d.maisons.median)} €/m² (${d.maisons.n} ventes)` : ''}</p></div>
   ${b ? `<div class="card"><h2>Compte à rebours promoteur · scénario « ${esc(S.picks[S.selIdx].label)} »</h2>
     <table class="b">
       <tr><td>Surface habitable vendue (${fmt(b.nbLog)} logements)</td><td>${fmt(b.shab)} m²</td></tr>
@@ -706,28 +721,35 @@ function vBilan() {
       ${b.shabSoc ? `<tr><td>dont logements sociaux vendus à un bailleur (${fmt(S.rules.logementSocial)} %, ${fmt(b.P.prixSocialM2)} €/m² HT)</td><td>${fmt(b.shabSoc)} m²</td></tr>` : ''}
       <tr><td>Chiffre d'affaires HT</td><td>${fmt(b.caHT / 1000)} k€</td></tr>
       <tr><td>− Marge (${b.P.marge} %)</td><td>${fmt(b.marge / 1000)} k€</td></tr>
-      <tr><td>− Travaux (dont ${b.places} places)</td><td>${fmt(b.travaux / 1000)} k€</td></tr>
+      <tr><td>− Construction${b.typo === 'maisons' ? ` (${fmt(b.P.coutMaisonM2)} €/m², maisons)` : ` (${fmt(b.P.coutTravauxM2)} €/m²${b.places ? `, dont ${b.places} places` : ''})`}</td><td>${fmt((b.bati + b.parking) / 1000)} k€</td></tr>
+      <tr><td>− VRD et raccordements${b.typo === 'maisons' ? ` (${fmt(b.P.vrdLot)} € par maison)` : ` (${b.P.vrdCollectifPct} % des travaux)`}</td><td>${fmt(b.vrd / 1000)} k€</td></tr>
       <tr><td>− Honoraires techniques</td><td>${fmt(b.honoTech / 1000)} k€</td></tr>
       <tr><td>− Taxe d'aménagement</td><td>${fmt(b.ta / 1000)} k€</td></tr>
       <tr><td>− Gestion, commercialisation, frais financiers</td><td>${fmt((b.moa + b.com + b.fin) / 1000)} k€</td></tr>
       <tr><td>= Charge foncière admissible</td><td>${fmt(b.charge / 1000)} k€</td></tr>
       <tr class="tot"><td>Prix maximum du terrain (hors frais)</td><td>${b.alerte === 'non-rentable' ? 'non rentable à ce prix' : fmt(b.prixTerrain / 1000) + ' k€'}</td></tr>
-    </table>${b.alerte && b.alerte !== 'non-rentable' ? `<p class="err">${b.alerte === 'improbable' ? 'Prix de terrain improbable au regard de la surface du terrain : les règles retenues surestiment sans doute le volume. Vérifiez l\'onglet Règles.' : 'Volume calculé sur des règles non lues : bilan à refaire avec les vraies règles.'}</p>` : ''}<p class="hint">Bilan indicatif, hors démolition et dépollution. Méthode du compte à rebours : chiffre d'affaires moins marge et coûts.</p></div>` : '<div class="card"><p>Bilan impossible : pas de surface constructible ou pas de prix de référence. Saisissez un prix de vente ci-dessous.</p></div>'}
+    </table>${b.alerte && b.alerte !== 'non-rentable' ? `<p class="err">${b.alerte === 'improbable' ? 'Prix de terrain improbable au regard de la surface du terrain : les règles retenues surestiment sans doute le volume. Vérifiez l\'onglet Règles.' : 'Volume calculé sur des règles non lues : bilan à refaire avec les vraies règles.'}</p>` : ''}<p class="hint">Bilan indicatif, hors démolition et dépollution. Méthode du compte à rebours : chiffre d'affaires moins marge et coûts.</p></div>` : ''}
+  ${(S.bilans || []).filter(Boolean).length > 1 ? `<div class="card"><h2>Scénarios comparés</h2><div style="overflow-x:auto">${tableauBilans(S, esc, fmt)}</div><p class="hint">Individuel groupé vendu en maisons, les autres scénarios en collectif. Cliquez un scénario dans l'onglet Implantation pour afficher son détail.</p></div>` : ''}
+  ${S.lotissement ? `<div class="card"><h2>Variante : vendre des lots à bâtir</h2>${lotHTML(S.lotissement)}</div>` : ''}
+  ${b ? '' : '<div class="card"><p>Bilan impossible : pas de surface constructible ou pas de prix de référence. Saisissez un prix de vente ci-dessous.</p></div>'}
   <div class="card"><h2>Hypothèses</h2><div class="rules">${BILAN_FIELDS.map(([k, l]) => `<label for="b-${k}">${esc(l)}</label><input id="b-${k}" type="number" step="any" value="${esc(S.bilanP[k] ?? (k === 'prixNeufM2' ? (b?.prixNeuf ?? '') : A.DEFAULT_BILAN[k]))}" data-bilan="${k}">`).join('')}</div></div>`;
 }
 
 function vRapport() {
   return `<div class="card"><h2>Rapport de faisabilité</h2>
-    <p style="margin:0 0 10px;font-size:14px">Le rapport suit la planche de Jean : une page de synthèse dessinée, puis une page qui raisonne l'implantation (ce qu'on observe, ce qu'on en déduit, pourquoi). ${S.partiIA ? 'Le raisonnement a été fait par Claude.' : apiKey() ? (S.partiErr ? `Claude n'a pas pu raisonner (${esc(S.partiErr)}) : raisonnement par règles.` : 'Claude raisonne l\'implantation…') : 'Sans clé IA, le raisonnement est fait par des règles simples. Ajoutez une clé pour un raisonnement plus fin.'}</p>
+    <p style="margin:0 0 10px;font-size:14px">Chaque rapport s'ouvre sur une note d'une page pour le client (chiffres clés, constats, priorités), suivie de la planche dessinée. Le nom du client et de votre société restent en mémoire dans ce navigateur. ${S.partiIA ? 'Le raisonnement a été fait par Claude.' : apiKey() ? (S.partiErr ? `Claude n'a pas pu raisonner (${esc(S.partiErr)}) : raisonnement par règles.` : 'Claude raisonne l\'implantation…') : 'Sans clé IA, le raisonnement est fait par des règles simples. Ajoutez une clé pour un raisonnement plus fin.'}</p>
     <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px">
-      <select id="lvl"><option value="planche">Planche de synthèse (1 page)</option><option value="decouverte">Découverte (planche et parti, 2 pages)</option><option value="scan" selected>Scan (4 pages)</option><option value="pro">Pro (5 pages, bilan promoteur)</option></select>
+      <input id="client" placeholder="Nom du client" value="${esc(lire('plu_client'))}" style="flex:1 1 160px"><input id="emetteur" placeholder="Votre société (en-tête)" value="${esc(lire('plu_emetteur'))}" style="flex:1 1 160px">
+    </div>
+    <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:8px">
+      <select id="lvl"><option value="planche">Planche seule (1 page)</option><option value="decouverte" selected>Note de découverte, offerte (2 pages)</option><option value="scan">Étude de faisabilité (5 pages)</option><option value="pro">Étude Pro avec bilan (6 pages)</option></select>
       <button id="btnPrint">Imprimer / PDF</button><button id="btnApercu" class="ghost">Aperçu</button>
     </div>
     <ul class="l" style="margin-top:12px">
       <li><b>Planche</b> : plan des contraintes, enveloppe 3D, scénarios, vigilance, éléments à transmettre.</li>
-      <li><b>Découverte</b> : en plus, l'avis et le parti d'aménagement argumenté.</li>
-      <li><b>Scan</b> : en plus, la volumétrie, les scénarios comparés, les règles et contraintes avec parades.</li>
-      <li><b>Pro</b> : en plus, le bilan promoteur.</li>
+      <li><b>Note de découverte</b> : une note d'une page (chiffres clés, constats principaux, lecture volumétrique, priorités, ce que la note ne comprend pas) suivie de la planche. C'est la version à offrir.</li>
+      <li><b>Étude de faisabilité</b> : en plus, l'avis et le parti d'aménagement, la volumétrie et les scénarios comparés, les règles et contraintes avec parades.</li>
+      <li><b>Étude Pro</b> : en plus, le bilan promoteur de chaque scénario (prix DVF, construction, VRD, charge foncière).</li>
     </ul><div id="apercu"></div></div>`;
 }
 
@@ -743,14 +765,15 @@ function bind() {
     if (!S.ajout && S.webDiffere) { S.webDiffere = false; lancerWeb(runId); if (S.rulesState !== 'attente' && S.rulesState !== 'pdf') lancerTrous(runId); }
     render();
   });
+  for (const [id, k] of [['#client', 'plu_client'], ['#emetteur', 'plu_emetteur']]) $(id)?.addEventListener('change', e => { try { localStorage.setItem(k, e.target.value.trim()); } catch {} });
   $('#btnApercu')?.addEventListener('click', async () => {
     await plancheCSS();
     $('#apercu').className = 'pl-apercu';
-    $('#apercu').innerHTML = reportHTML(S, $('#lvl').value, null, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom });
+    $('#apercu').innerHTML = reportHTML(S, $('#lvl').value, null, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: lire('plu_client'), emetteur: lire('plu_emetteur') });
   });
   $('#btnPrint')?.addEventListener('click', () => {
     let img = null; try { img = map.getCanvas().toDataURL('image/jpeg', 0.85); } catch {}
-    $('#report').innerHTML = reportHTML(S, $('#lvl').value, img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom });
+    $('#report').innerHTML = reportHTML(S, $('#lvl').value, img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: lire('plu_client'), emetteur: lire('plu_emetteur') });
     plancheCSS().then(() => window.print());
   });
 }
