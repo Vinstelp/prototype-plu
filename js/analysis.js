@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796198927';
+import { askClaude } from './rules.js?v=1796198994';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -128,7 +128,7 @@ export function analyse(ctx) {
   // --- Ruissellement : arrêtés CatNat, rapport à l'adresse, relief, études publiques ---
   const cn = (risques.catnat || []).filter(x => /inond|coul|boue|ruissel/i.test(x.risque));
   if (cn.length) add('Eau', cn.length >= 2 || cn.some(x => /boue/i.test(x.risque)) ? 'majeur' : 'mineur', `${cn.length} arrêté(s) de catastrophe naturelle « ${cn[0].risque.toLowerCase()} » sur la commune`,
-    `Événements reconnus : ${cn.slice(0, 4).map(x => x.debut).join(', ')}${cn.length > 4 ? '…' : ''}. Le ruissellement est un phénomène connu ici : il faut le localiser par rapport au terrain.`,
+    `Événements reconnus : ${cn.slice(0, 4).map(x => x.debut).join(', ')}${cn.length > 4 ? ' et avant' : ''}. Le ruissellement est un phénomène connu ici : il faut le localiser par rapport au terrain.`,
     'Géorisques, arrêtés CatNat (GASPAR)', "Demander en mairie l'emprise des coulées passées et caler le plancher bas au-dessus du terrain naturel, sans sous-sol.");
   const nappe = (risques.adresse || []).find(x => /nappe/i.test(x.libelle));
   if (nappe && /existant/i.test(nappe.adresse || '')) add('Eau', 'mineur', 'Remontée de nappe possible à cette adresse', "Le rapport Géorisques signale un risque de remontée de nappe : caves et sous-sols peuvent être inondés.", 'Géorisques, rapport « mes risques »', 'Éviter les sous-sols ou prévoir un cuvelage.');
