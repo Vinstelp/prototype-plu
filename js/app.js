@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796193395';
-import * as Geo from './geo.js?v=1796193395';
-import * as R from './rules.js?v=1796193395';
-import * as A from './analysis.js?v=1796193395';
-import { reportHTML } from './report.js?v=1796193395';
+import * as D from './data.js?v=1796193539';
+import * as Geo from './geo.js?v=1796193539';
+import * as R from './rules.js?v=1796193539';
+import * as A from './analysis.js?v=1796193539';
+import { reportHTML } from './report.js?v=1796193539';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -129,7 +129,7 @@ async function run(parcel, label) {
   const b = turf.bbox(parcel); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 });
   status('Collecte des données : urbanisme, risques, relief, cours d\'eau, prix…', 15);
   render();
-  (label ? Promise.resolve(label) : D.reverse(lon, lat)).then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; recompute(); } }).catch(err => { if (id === runId) { S.permis = { erreur: err.message }; render(); } });
+  (label ? Promise.resolve(label) : D.reverse(lon, lat)).then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
   const [gpu, neigh, risques, eau, grid, dvf, bati, cim] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
     D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat), D.batiExistant(parcel), D.cimetieres(parcel),
