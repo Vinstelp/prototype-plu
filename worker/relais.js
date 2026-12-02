@@ -55,10 +55,12 @@ const multiagent = verifId => ({
 });
 // Banc d'essai : même agent, autre modèle ou autre niveau d'effort, pour une session (le plafond reste le même)
 const VARIANTES = {
+  'opus-medium': { id: 'claude-opus-5-5', effort: 'medium' }, // effort par défaut d'Opus 5.5
   'opus-high': { id: 'claude-opus-5-5', effort: 'high' },
   'opus-xhigh': { id: 'claude-opus-5-5', effort: 'xhigh' },
-  'sonnet-high': { id: 'claude-sonnet-5-5', effort: 'high' },
+  'sonnet-high': { id: 'claude-sonnet-5-5', effort: 'high' }, // effort par défaut de Sonnet 5.5
   'sonnet-xhigh': { id: 'claude-sonnet-5-5', effort: 'xhigh' },
+  'haiku-medium': { id: 'claude-haiku-5-5', effort: 'medium' }, // effort par défaut de Haiku 5.5
   'haiku-xhigh': { id: 'claude-haiku-5-5', effort: 'xhigh' },
 };
 const ENVIRONNEMENT = { name: 'prototype-plu', config: { type: 'cloud', networking: { type: 'unrestricted' } } };
