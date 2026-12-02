@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796210328';
-import * as Geo from './geo.js?v=1796210328';
-import * as R from './rules.js?v=1796210328';
-import * as A from './analysis.js?v=1796210328';
-import * as RL from './relecture.js?v=1796210328';
-import { reportHTML } from './report.js?v=1796210328';
-import * as PA from './parti.js?v=1796210328';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796210328';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796210328';
+import * as D from './data.js?v=1796210736';
+import * as Geo from './geo.js?v=1796210736';
+import * as R from './rules.js?v=1796210736';
+import * as A from './analysis.js?v=1796210736';
+import * as RL from './relecture.js?v=1796210736';
+import { reportHTML } from './report.js?v=1796210736';
+import * as PA from './parti.js?v=1796210736';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796210736';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796210736';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -469,8 +469,8 @@ function vSynthese() {
       const psmv = S.constats.some(c => c.psmv), occ = S.constats.some(c => c.occupe), defRegles = S.constats.some(c => c.fiabilite && c.gravite !== 'info');
       if (S.bloque) return `<div class="huge">${esc(nomZ)} : non constructible</div><div class="hint" style="margin-top:2px">Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'} : construction neuve en principe interdite.${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}</div>`;
       if (psmv && S.existant?.sdp) return `<div class="huge">Réhabilitation : ≈ ${fmt(S.existant.sdp)} m²</div><div class="hint" style="margin-top:2px">Immeuble existant en secteur sauvegardé : on part de l'existant (restauration, surélévation si le PSMV l'autorise).${s ? ` Le neuf (${fmt(s.sdp)} m²) n'est qu'un calcul théorique.` : ''}</div>`;
+      if (!s && S.existant?.sdp > 0 && S.parcelArea < 400) return `<div class="huge">Existant : ≈ ${fmt(S.existant.sdp)} m²</div><div class="hint" style="margin-top:2px">Aucun bâtiment neuf ne tient avec les règles retenues (parcelle petite ou étroite) : le potentiel est dans l'existant (réhabilitation, surélévation).</div>`;
       if (!s && defRegles) return `<div class="huge">Volume non calculé</div><div class="hint" style="margin-top:2px">Les règles de la zone n'ont pas été lues : saisissez-les dans l'onglet Règles.</div>`;
-      if (!s && S.existant?.sdp > 0) return `<div class="huge">Existant : ≈ ${fmt(S.existant.sdp)} m²</div><div class="hint" style="margin-top:2px">Aucun bâtiment neuf ne tient avec les règles retenues (parcelle petite ou étroite) : le potentiel est dans l'existant (réhabilitation, surélévation).</div>`;
       if (!s) return `<div class="huge">Non constructible en l'état</div>`;
       return `<div class="huge">${defRegles ? '≈ ' : ''}${fmt(s.sdp)} m²</div><div class="hint" style="margin-top:2px">de surface de plancher possible, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s)${defRegles ? ', sur des règles non lues : ordre de grandeur' : ''}${occ ? `. Terrain occupé (${S.existant?.logements ? S.existant.logements + ' logements' : fmt(S.existant?.sdp) + ' m² existants'}) : la maîtrise du foncier passe avant.` : ''}</div>`;
     })()}
@@ -646,7 +646,7 @@ function vImplantation() {
 const BILAN_FIELDS = [['prixNeufM2', 'Prix de vente neuf (€/m² habitable)'], ['prixSocialM2', 'Prix de vente des logements sociaux au bailleur (€ HT/m²)'], ['coutTravauxM2', 'Coût des travaux (€/m² SDP)'], ['coutPlaceSousSol', 'Coût d\'une place en sous-sol (€)'], ['partSousSol', 'Part des places en sous-sol (0 à 1)'], ['tauxTA', 'Taux communal de taxe d\'aménagement (%)'], ['marge', 'Marge visée (% du CA HT)']];
 function vBilan() {
   const b = S.bilan, d = S.dvf;
-  const mk = D.horsDVF(S.parcel.properties.code_dep) ? "DVF ne couvre pas ce département (Alsace-Moselle, livre foncier, ou Mayotte) : saisissez un prix de vente ci-dessous." : d?.appartements ? `Appartements anciens : médiane ${fmt(d.appartements.median)} €/m² (${d.appartements.n} ventes, ${fmt(d.appartements.p25)} à ${fmt(d.appartements.p75)})` : `Moins de 10 ventes d'appartements autour${d?.peuDeVentes ? ` (${d.peuDeVentes})` : ''} : pas de prix de référence fiable, saisissez-en un ci-dessous.`;
+  const mk = D.horsDVF(S.parcel.properties.code_dep) ? "DVF ne couvre pas ce département (Alsace-Moselle, livre foncier, ou Mayotte) : saisissez un prix de vente ci-dessous." : !d ? 'Prix DVF indisponible (service injoignable) : saisissez un prix de vente ci-dessous.' : d.appartements ? `Appartements anciens : médiane ${fmt(d.appartements.median)} €/m² (${d.appartements.n} ventes, ${fmt(d.appartements.p25)} à ${fmt(d.appartements.p75)})` : `Moins de 10 ventes d'appartements autour${d?.peuDeVentes ? ` (${d.peuDeVentes})` : ''} : pas de prix de référence fiable, saisissez-en un ci-dessous.`;
   return `
   <div class="card"><h2>Marché (DVF, ventes depuis ${d?.depuis || '—'} à moins de 600 m)</h2><p style="margin:0;font-size:14px">${esc(mk)}${d?.appartementsNeufs ? `<br>Ventes en VEFA (neuf) : médiane ${fmt(d.appartementsNeufs.median)} €/m² (${d.appartementsNeufs.n} ventes)` : ''}${d?.maisons ? `<br>Maisons : médiane ${fmt(d.maisons.median)} €/m² (${d.maisons.n} ventes)` : ''}</p></div>
   ${b ? `<div class="card"><h2>Compte à rebours promoteur · scénario « ${esc(S.picks[S.selIdx].label)} »</h2>

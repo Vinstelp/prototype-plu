@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796210328';
+import { askClaude } from './rules.js?v=1796210736';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -33,8 +33,13 @@ export function analyse(ctx) {
       `PLU, zone ${z.libelle}`, stecal ? "Seules les constructions liées à la vocation du secteur sont admises : vérifier le règlement du STECAL, ou viser un autre terrain." : "Vérifier les secteurs de taille et de capacité limitées (STECAL) ou une évolution du PLU.");
   }
   // Trou comblé par la recherche web : la zone n'admet pas de logements nouveaux
-  const tr = (ctx.trous || []).find(t => t.cle === 'regles' && t.reponse?.zone_trouvee && t.reponse.logements_autorises === 'non');
-  if (tr) add('Règlement', 'majeur', "D'après le web, la zone n'admet pas de nouveaux logements", (tr.reponse.resume || '').slice(0, 400), `Recherche web (Exa) : ${tr.sources?.[0] || ''}`, 'À confirmer dans le règlement de la zone avant toute étude.', { web: true });
+  const trR = (ctx.trous || []).find(t => t.cle === 'regles' && t.reponse?.zone_trouvee);
+  const resW = trR?.reponse?.resume || '';
+  const interditW = /(?:toute|les?)\s+(?:nouvelles?\s+)?(?:constructions?|urbanisation)\s+(?:nouvelles?\s+)?[^.]{0,30}?(?:est|sont|y est|y sont)?\s*(?:interdites?|proscrites?)/i.test(resW);
+  const erosionW = /[ée]rosion|trait de c[ôo]te|recul du littoral|bande c[ôo]ti[eè]re/i.test(resW) && !/[ée]rosion|trait de c[ôo]te/i.test(long);
+  if (erosionW && interditW) add('Risques', 'bloquant', "Zone exposée à l'érosion du littoral (d'après le web)", resW.slice(0, 420), `Recherche web (Exa) : ${trR.sources?.[0] || ''}`, "Seules réhabilitation, surélévation de sécurité ou démolition-reconstruction sans capacité nouvelle sont admises : à confirmer dans le règlement.", { web: true });
+  const tr = !erosionW && trR && (trR.reponse.logements_autorises === 'non' || interditW) ? trR : null;
+  if (tr) add('Règlement', 'majeur', "D'après le web, la zone n'admet pas de constructions ou de logements nouveaux", (tr.reponse.resume || '').slice(0, 400), `Recherche web (Exa) : ${tr.sources?.[0] || ''}`, 'À confirmer dans le règlement de la zone avant toute étude.', { web: true });
   // Libellé long de la zone : il dit parfois l'essentiel (érosion, risque, vocation)
   if (z.typezone === 'U' || /^AU/.test(z.typezone || '')) {
     if (/[ée]rosion|trait de c[ôo]te|recul du littoral/i.test(long)) add('Risques', 'bloquant', 'Zone exposée à l\'érosion du littoral', `Le PLU décrit la zone ainsi : « ${long} ». Dans ces secteurs, les constructions nouvelles qui augmentent la capacité d'accueil sont en général interdites.`, `PLU, zone ${z.libelle}`, "Lire le règlement de la zone et la carte locale d'exposition au recul du trait de côte avant toute esquisse.");

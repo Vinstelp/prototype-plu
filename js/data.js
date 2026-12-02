@@ -345,7 +345,7 @@ export async function dvf(lon, lat, rayonM = 600) {
   const d = rayonM / 111000, dl = d / Math.cos(lat * Math.PI / 180);
   const an = new Date().getFullYear() - 3;
   const url = `https://apidf-preprod.cerema.fr/dvf_opendata/geomutations/?in_bbox=${lon - dl},${lat - d},${lon + dl},${lat + d}&anneemut_min=${an}&page_size=500`;
-  const j = await getJSON(url);
+  let j; try { j = await getJSON(url); } catch { await new Promise(r => setTimeout(r, 1500)); j = await getJSON(url); } // service parfois lent : un second essai
   const rows = (j.features || []).map(f => f.properties).filter(p => p.libnatmut === 'Vente' && p.nblocmut === 1 && +p.sbati >= 15 && +p.valeurfonc > 10000);
   const peu = [];
   const stat = (filter) => {
