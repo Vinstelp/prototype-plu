@@ -509,3 +509,39 @@ export async function dvfElargi(lon, lat, insee, dep) {
     communes: vues.map(c => c.nom).filter(Boolean),
   };
 }
+
+// ---------- Réseaux : assainissement collectif (Sandre, référentiel national des stations d'épuration) ----------
+// La commune est rattachée à une ou plusieurs agglomérations d'assainissement (périmètre raccordable),
+// chacune traitée par une station dont on connaît la capacité nominale et la charge maximale reçue.
+const SANDRE = 'https://services.sandre.eaufrance.fr/geo/odp?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&OUTPUTFORMAT=geojson';
+const egal = (champ, val) => encodeURIComponent(`<Filter xmlns="http://www.opengis.net/fes/2.0"><PropertyIsEqualTo><ValueReference>${champ}</ValueReference><Literal>${val}</Literal></PropertyIsEqualTo></Filter>`);
+export async function assainissement(parcel, insee) {
+  const a = await getJSON(`${SANDRE}&TYPENAMES=sa:CommuneAgglomerationAssainissement&FILTER=${egal('CdCommuneRaccordee', insee)}`);
+  const ag = (a.features || []).filter(f => f.geometry);
+  if (!ag.length) return { aucune: true, source: 'https://www.sandre.eaufrance.fr (agglomérations d\'assainissement)' };
+  const c = turf.centroid(parcel);
+  const avec = ag.map(f => {
+    let dedans = false, dist = null;
+    try { dedans = turf.booleanIntersects(parcel, f); if (!dedans) dist = Math.round(1000 * Math.min(...turf.flatten(turf.polygonToLine(f)).features.map(l => turf.pointToLineDistance(c, l)))); } catch {}
+    return { f, dedans, dist };
+  });
+  avec.sort((x, y) => (y.dedans - x.dedans) || ((x.dist ?? 1e9) - (y.dist ?? 1e9)));
+  const best = avec[0], p = best.f.properties;
+  let steu = null;
+  try { steu = (await getJSON(`${SANDRE}&TYPENAMES=sa:SysTraitementEauxUsees&FILTER=${egal('CdOuvrageDepollution', p.CdOuvrageDepollution)}`)).features?.[0]?.properties || null; } catch {}
+  const cap = steu?.CapaciteNom || steu?.SomCapaNom || null, charge = steu?.SomChrgMaxEntree || null;
+  return {
+    dansAgglo: best.dedans, distance: best.dist, agglomeration: p.NomAgglomerationAssainissement, station: p.NomOuvrageDepollution,
+    communeStation: steu?.LbCommuneLocalisation || null, capaciteEH: cap, chargeMaxEH: charge, taux: cap && charge ? Math.round(100 * charge / cap) : null,
+    miseAJour: steu?.DateMAJSTEU || null, nbAgglos: ag.length,
+    source: `https://services.sandre.eaufrance.fr (station ${p.CdOuvrageDepollution})`,
+  };
+}
+
+// ---------- Archéologie : découvertes de l'Inrap publiées autour du terrain (indice, pas un zonage) ----------
+export async function archeoInrap(lon, lat) {
+  const d = 0.01, L = 'INRAP-ARCHEOPREV_BDD-POI_WLD_WM';
+  const j = await getJSON(`https://data.geopf.fr/wms-v/ows?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=${L}&QUERY_LAYERS=${L}&STYLES=&CRS=EPSG:4326&BBOX=${lat - d},${lon - d},${lat + d},${lon + d}&WIDTH=101&HEIGHT=101&I=50&J=50&INFO_FORMAT=application/json&FEATURE_COUNT=10&BUFFER=50`);
+  return (j.features || []).map(f => { const q = f.properties || {}; const la = +q.latitude, lo = +q.longitude; return { lien: q.link, dist: isFinite(la) && isFinite(lo) ? Math.round(1000 * turf.distance([lon, lat], [lo, la])) : null }; })
+    .filter(x => x.dist != null && x.dist <= 1200).sort((a, b) => a.dist - b.dist).slice(0, 5);
+}

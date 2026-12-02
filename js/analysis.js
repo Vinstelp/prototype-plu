@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796247236';
+import { askClaude } from './rules.js?v=1796248993';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -141,6 +141,36 @@ export function analyse(ctx) {
     else if (sru.soumise === 'à vérifier') add('Programme', 'info', 'Loi SRU : statut de la commune à vérifier', `${qui} Elle dépasse le seuil de ${sru.seuil.toLocaleString('fr-FR')} habitants, mais son intercommunalité ne remplit pas les conditions ; elle peut l'être par son agglomération (INSEE). ${effet}`, 'Population : geo.api.gouv.fr (INSEE)', verif);
     else if (!(rules.logementSocial > 0) && !mix.length && !soc?.passages?.length) add('Programme', 'info', 'Pas d\'obligation de logements sociaux repérée', `${qui} Elle est sous le seuil de la loi SRU (${sru.seuil.toLocaleString('fr-FR')} habitants), et ni le plan ni le règlement lu n'imposent de part sociale.`, 'Population : geo.api.gouv.fr (INSEE) · PLU', 'Confirmer avec le programme local de l\'habitat (PLH) de l\'intercommunalité, s\'il existe.');
   }
+  // Réseaux : assainissement collectif (Sandre)
+  const as = ctx.assain;
+  if (as && !as.erreur) {
+    if (as.aucune) add('Réseaux', 'majeur', "Pas d'assainissement collectif recensé sur la commune",
+      "Le référentiel national des stations d'épuration ne rattache la commune à aucune agglomération d'assainissement : chaque construction aurait sa propre installation (assainissement non collectif), ou l'opération sa propre petite station. Cela consomme du terrain et coûte cher en collectif.",
+      as.source, "Demander le zonage d'assainissement (annexe du PLU) et l'avis du service public d'assainissement non collectif (SPANC).");
+    else {
+      const st = `station de ${as.station}${as.communeStation ? ` (${as.communeStation})` : ''}${as.capaciteEH ? `, ${as.capaciteEH.toLocaleString('fr-FR')} équivalents-habitants de capacité` : ''}${as.taux != null ? `, charge maximale reçue ${as.taux} % de cette capacité` : ''}${as.miseAJour ? ` (données ${as.miseAJour.slice(0, 4)})` : ''}`;
+      if (!as.dansAgglo) add('Réseaux', 'majeur', `Terrain hors du périmètre d'assainissement collectif${as.distance != null ? ` (à ${as.distance.toLocaleString('fr-FR')} m)` : ''}`,
+        `Le terrain n'est pas dans l'agglomération d'assainissement la plus proche (${as.agglomeration}, ${st}). Il faudra soit prolonger le réseau (à la charge de l'opération le plus souvent), soit un assainissement autonome.`,
+        as.source, "Vérifier le zonage d'assainissement (annexe du PLU) et le coût d'une extension de réseau auprès du service d'assainissement.");
+      else if (as.taux >= 100) add('Réseaux', 'majeur', `Station d'épuration saturée (${as.taux} % de sa capacité)`,
+        `Le terrain est raccordable (agglomération ${as.agglomeration}), mais la ${st}. Le préfet ou la commune peuvent refuser ou différer des permis tant que la station n'est pas agrandie.`, as.source, "Demander au service d'assainissement si des travaux sont programmés et si les permis sont suspendus.");
+      else if (as.taux >= 85) add('Réseaux', 'mineur', `Station d'épuration proche de sa capacité (${as.taux} %)`,
+        `Le terrain est raccordable (agglomération ${as.agglomeration}), mais la ${st}. Une grosse opération peut devoir attendre un agrandissement.`, as.source, "Faire confirmer la capacité de raccordement avant de chiffrer.");
+      else add('Réseaux', 'info', 'Assainissement collectif disponible', `Le terrain est dans l'agglomération d'assainissement ${as.agglomeration}, ${st}.`, as.source);
+    }
+  }
+  // Zones humides signalées par le PLU (prescription ou information)
+  const zh = [...gpu.prescriptions, ...(gpu.infos || [])].filter(p => /humide|mare\b|tourbi/i.test(`${p.properties.libelle} ${p.properties.txt || ''}`));
+  if (zh.length) add('Environnement', 'majeur', 'Zone humide repérée par le PLU',
+    `${zh[0].properties.libelle}. Remblayer, drainer ou imperméabiliser une zone humide demande une déclaration au titre de la loi sur l'eau dès 0,1 ha, et une autorisation dès 1 ha (rubrique 3.3.1.0 du code de l'environnement), avec compensation. Le PLU l'interdit souvent.`,
+    'PLU, prescription ou information', "Faire délimiter la zone humide sur le terrain (sondages pédologiques) avant de dessiner le projet.");
+  // Archéologie préventive
+  const ar = ctx.archeo || [];
+  if (ar.length) add('Patrimoine', 'mineur', `Découverte archéologique publiée à ${ar[0].dist.toLocaleString('fr-FR')} m`,
+    `L'Inrap a publié ${ar.length} découverte(s) à moins de 1,2 km${ar[0].lien ? ` (${ar[0].lien})` : ''}. Le secteur est sensible : un diagnostic peut être prescrit, avec plusieurs mois de délai.`, 'Inrap, archéologie préventive (Géoplateforme)', "Interroger le service régional de l'archéologie (DRAC) sur une éventuelle zone de présomption de prescription.");
+  if (parcelArea >= 30000) add('Patrimoine', 'mineur', 'Terrain de 3 ha ou plus : saisine archéologique si l\'opération les couvre',
+    "Une ZAC ou un lotissement de 3 hectares ou plus est transmis d'office au préfet de région, qui peut prescrire un diagnostic archéologique (code du patrimoine, art. R.523-4). Comptez plusieurs mois de plus si une fouille est demandée.",
+    'Code du patrimoine, art. R.523-4', "Demander un diagnostic anticipé à la DRAC pour sécuriser le calendrier.");
   const oap = gpu.prescriptions.filter(p => /OAP|orientation/i.test(`${p.properties.libelle} ${p.properties.txt}`));
   const O = ctx.oap;
   if (O?.trouve && (O.logements || O.densite)) add('Règlement', 'majeur', `${O.nom || 'OAP'} : ${O.logements ? `${O.logements} logements${O.typologie === 'individuel' ? ' individuels' : O.typologie === 'collectif' ? ' collectifs' : ''} attendus` : `densité de ${fmt(O.densite, 1)} logements/ha`}`,

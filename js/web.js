@@ -1,4 +1,4 @@
-import { lireBande } from './rules.js?v=1796247236';
+import { lireBande } from './rules.js?v=1796248993';
 // Recherche web (Exa) : une passe « deep » large sur l'adresse, puis 2 à 4 recherches ciblées
 // sur ce qu'elle signale et sur ce que le site a repéré. Exa refuse les appels directs depuis un
 // navigateur (CORS) : on passe par un relais (Cloudflare Worker, voir worker/exa-relais.js).
@@ -163,6 +163,8 @@ const SCH_TA = {
   properties: {
     taux_pct: { type: 'number', description: "Taux de la part communale (ou intercommunale) de la taxe d'aménagement applicable à cette adresse, en %. -1 si inconnu" },
     secteur_majore: { type: 'string', enum: ['oui', 'non', 'inconnu'], description: 'La commune a-t-elle des secteurs à taux majoré qui couvrent cette adresse ?' },
+    participations: { type: 'string', description: "Projet urbain partenarial (PUP), ZAC ou autre participation demandée aux constructeurs dans ce secteur ; « aucune trouvée » sinon" },
+    plh: { type: 'string', description: "Programme local de l'habitat de l'intercommunalité : période, objectifs de logements et de logements sociaux pour la commune ; « non trouvé » sinon" },
     explication: { type: 'string', description: 'Taux, date de la délibération, secteurs : en 1 à 3 phrases' },
     sources: { type: 'array', items: { type: 'string' }, description: 'URL des pages utilisées' },
   },
@@ -197,9 +199,15 @@ export function trous(S) {
     if (q) t.push({ cle: 'verif-' + c.titre.slice(0, 20), titre: c.titre.replace(/\s*\(à vérifier\)/, ''), pourquoi: 'estimation du code à confirmer', query: q, schema: SCH_QUESTION });
   }
   // Taxe d'aménagement : le taux communal (1 à 5 %, jusqu'à 20 % en secteur majoré) n'est dans aucune API
-  t.push({ cle: 'ta', titre: "Taux de la taxe d'aménagement", pourquoi: 'le bilan suppose un taux type, la commune vote le sien',
-    query: `Taxe d'aménagement à ${commune} : quel est le taux de la part communale (ou intercommunale) en vigueur, selon quelle délibération, et existe-t-il des secteurs à taux majoré${S.label ? ` couvrant ${S.label}` : ''} ?`, schema: SCH_TA });
-  return t.slice(0, 5);
+  t.push({ cle: 'ta', titre: "Taxe d'aménagement, participations et PLH", pourquoi: 'le bilan suppose un taux type, la commune vote le sien',
+    query: `Taxe d'aménagement à ${commune} : quel est le taux de la part communale (ou intercommunale) en vigueur, selon quelle délibération, et existe-t-il des secteurs à taux majoré${S.label ? ` couvrant ${S.label}` : ''} ? Existe-t-il un projet urbain partenarial (PUP) ou une ZAC dans ce secteur ? Que prévoit le programme local de l'habitat (PLH) de l'intercommunalité pour la commune ?`, schema: SCH_TA });
+  // Réseaux : le zonage d'assainissement, l'eau potable et la défense incendie ne sont dans aucune API nationale
+  t.push({ cle: 'reseaux', titre: 'Réseaux : assainissement, eau potable, défense incendie', pourquoi: 'souvent bloquant hors des centres, et absent des bases nationales',
+    query: `${S.label || commune} : le secteur est-il en assainissement collectif ou non collectif selon le zonage d'assainissement ? La station d'épuration de ${commune} est-elle saturée ou en travaux, et des permis sont-ils refusés ou différés pour cette raison ? Y a-t-il des limites liées à l'eau potable ou à la défense extérieure contre l'incendie ?`, schema: SCH_QUESTION });
+  // Zones humides et archéologie : inventaires locaux (SAGE, DREAL) et zones de présomption fixées par arrêté
+  t.push({ cle: 'milieux', titre: 'Zones humides et archéologie', pourquoi: 'inventaires et arrêtés locaux, sans base nationale complète',
+    query: `${commune}${S.label ? `, ${S.label}` : ''} : le terrain est-il dans une zone humide inventoriée (SAGE, DREAL, PLU) ? La commune a-t-elle une zone de présomption de prescription archéologique (ZPPA) fixée par arrêté du préfet de région, et couvre-t-elle ce secteur ?`, schema: SCH_QUESTION });
+  return t.slice(0, 8);
 }
 const D_ref = p => `parcelle ${String(p.section).replace(/^0+/, '')} ${parseInt(p.numero, 10)}`;
 
