@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796225356';
+import { askClaude } from './rules.js?v=1796225737';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -28,11 +28,12 @@ export function analyse(ctx) {
     gpu.rnu ? "Pas de PLU : ce sont les règles nationales qui s'appliquent, avec une constructibilité limitée aux parties déjà urbanisées." : "Aucun PLU trouvé sur le Géoportail de l'Urbanisme : il faut le demander en mairie avant de conclure.",
     "Géoportail de l'Urbanisme");
   if (gpu.cc) {
-    const zc = (gpu.secteurs || []).filter(f => ['01', '03'].includes(f.properties.typesect));
-    const ccOk = ['01', '03'].includes(z.typesect);
+    const zc = (gpu.secteurs || []).filter(f => ['01', '02'].includes(f.properties.typesect) && !/non ouvert|inconstructible/i.test(f.properties.libelong || ''));
+    const ccOk = z.typezone === 'U';
     add('Règlement', ccOk ? 'info' : 'bloquant', `Carte communale : ${ccOk ? 'secteur constructible' : z.libelle ? `secteur ${z.libelle} (non constructible)` : 'secteur non trouvé'}`,
       `La commune a une carte communale${gpu.docs[0]?.name ? ` (${gpu.docs[0].name})` : ''} : elle délimite où l'on peut construire, et les règles de construction sont celles du RNU (R111-16 à R111-28).${zc.length && gpu.secteurs.length > zc.length ? ' Une partie du terrain est hors secteur constructible.' : ''}`,
       `Géoportail de l'Urbanisme, carte communale, secteur ${z.libelle || '?'}`, ccOk ? '' : "Les constructions nouvelles sont interdites hors secteur constructible, sauf extension de l'existant et équipements.");
+    if (ccOk && z.typesect === '02') add('Règlement', 'majeur', 'Carte communale : secteur réservé aux activités', "Ce secteur accueille des activités économiques : des logements ordinaires n'y sont en principe pas admis.", `Carte communale, secteur ${z.libelle || '?'}`, 'Viser un secteur ouvert à la construction de logements.');
   }
   if (!gpu.cc && (z.typezone === 'A' || z.typezone === 'N')) {
     const stecal = /STECAL|taille et (?:de )?capacit|loisir|tourisme|touristique|camping|h[ée]bergement|équipement|sport/i.test(long);
@@ -44,10 +45,10 @@ export function analyse(ctx) {
   const ds = ctx.densite;
   const nbTxt = ds ? `${ds.n50} bâtiment(s) à moins de 50 m, ${ds.n100} à moins de 100 m, ${ds.n200} à moins de 200 m (BD TOPO)` : '';
   if (gpu.rnu && !gpu.cc && ds) {
-    if (ds.n100 < 6 && ds.n200 < 12) add('Règlement', ds.sur ? 'majeur' : 'bloquant', ds.sur ? 'Bâti isolé, hors des parties urbanisées' : 'Hors des parties actuellement urbanisées (RNU)',
+    if (ds.n100 < 6 && ds.n200 < 12) add('Règlement', ds.sur ? 'majeur' : 'bloquant', ds.sur ? 'Bâti isolé, hors des parties urbanisées' : 'Hors des parties urbanisées (commune sans PLU)',
       `Commune sans PLU : les constructions nouvelles ne sont admises que dans les parties déjà urbanisées (article L111-3). Ici, ${nbTxt} : le terrain est isolé.${ds.sur ? " Le bâtiment existant peut être adapté ou agrandi, pas multiplié." : ''}`,
       "Code de l'urbanisme L111-3 et L111-4, BD TOPO (IGN)", ds.sur ? "Viser l'extension mesurée ou le changement de destination de l'existant." : "Seules les exceptions de L111-4 (agriculture, équipements, extension de l'existant) restent possibles : viser un terrain dans le bourg.");
-    else if ((ds.n100 < 12 || ds.n50 < 3) && !ds.sur) add('Règlement', 'majeur', 'En limite des parties urbanisées (RNU) : à confirmer',
+    else if ((ds.n100 < 12 || ds.n50 < 3) && !ds.sur) add('Règlement', 'majeur', 'En limite des parties urbanisées (commune sans PLU) : à confirmer',
       `Commune sans PLU : on ne construit que dans les parties déjà urbanisées (L111-3). Ici, ${nbTxt} : le terrain est en frange, la mairie et la DDT peuvent juger qu'il étend l'urbanisation.`,
       "Code de l'urbanisme L111-3, BD TOPO (IGN)", "Demander un certificat d'urbanisme opérationnel avant d'acheter.");
   }
@@ -252,9 +253,9 @@ export function analyse(ctx) {
   if (nat) {
     const noms = k => [...new Set((nat[k] || []).map(x => x.nom).filter(Boolean))];
     const pn = noms('pn');
-    const coeur = pn.filter(n => /c(?:oe|œ)ur/i.test(n) || !/adh[ée]sion/i.test(n));
+    const coeur = [...new Set((nat.pn || []).filter(x => /c(?:oe|œ)ur/i.test(`${x.nom} ${x.id}`) || !/adh[ée]sion|aa_/i.test(`${x.nom} ${x.id}`)).map(x => x.nom))];
     if (coeur.length) add('Nature', 'bloquant', `Cœur de parc national : ${coeur.join(', ').replace(/\s*\[.*?\]/g, '')}`, "Dans le cœur d'un parc national, toute construction nouvelle est interdite sauf autorisation spéciale du directeur du parc, rarement accordée pour du logement.", 'INPN, parcs nationaux (API Carto)', "Viser un terrain hors du cœur, dans l'aire d'adhésion.");
-    else if (pn.length) add('Nature', 'info', `Aire d'adhésion du parc national : ${pn.join(', ').replace(/\s*\[.*?\]/g, '')}`, "La commune a adhéré à la charte du parc : pas d'interdiction, mais le PLU et les projets doivent la respecter.", 'INPN, parcs nationaux (API Carto)');
+    if (!coeur.length && pn.length) add('Nature', 'info', `Aire d'adhésion du parc national : ${pn.join(', ').replace(/\s*\[.*?\]/g, '')}`, "La commune a adhéré à la charte du parc : pas d'interdiction, mais le PLU et les projets doivent la respecter.", 'INPN, parcs nationaux (API Carto)');
     for (const n of noms('rnn').concat(noms('rnr'))) add('Nature', 'bloquant', `Réserve naturelle : ${n}`, "Les travaux qui modifient l'état ou l'aspect des lieux sont interdits ou soumis à autorisation spéciale.", 'INPN, réserves naturelles (API Carto)', 'Viser un autre terrain.');
     const n2000 = [...noms('natura-habitat'), ...noms('natura-oiseaux')];
     if (n2000.length) add('Nature', 'mineur', `Site Natura 2000 : ${[...new Set(n2000)].join(', ')}`, "Le terrain est dans un site Natura 2000 : selon le projet, une évaluation des incidences peut être demandée avec le permis.", 'INPN, Natura 2000 (API Carto)', "Vérifier si le projet figure sur les listes de la préfecture et prévoir un pré-diagnostic écologique.");

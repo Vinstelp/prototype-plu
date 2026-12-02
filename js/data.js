@@ -115,6 +115,8 @@ export async function neighbours(parcel) {
 }
 
 // ---------- Urbanisme ----------
+// Standard CNIG des cartes communales : 01 ouvert à la construction, 02 réservé aux activités, 03 non ouvert à la construction
+export const ccConstructible = q => !/non ouvert|inconstructible|non constructible/i.test(q.libelong || '') && ['01', '02'].includes(q.typesect);
 export async function gpuAll(parcel, pt) {
   const g = parcel.geometry;
   const [doc, zone, psurf, plin, ppct, info, supS, supL, supP, scc] = await Promise.allSettled([
@@ -146,11 +148,11 @@ export async function gpuAll(parcel, pt) {
   // Carte communale : pas de zones mais des secteurs constructibles (01) ou non (02), et le RNU s'applique
   const cc = docs[0]?.du_type === 'CC';
   const secteurs = feats(scc);
-  const secteurPt = secteurs.find(f => { try { return turf.booleanPointInPolygon(pt, f); } catch { return false; } }) || secteurs.find(f => f.properties.typesect === '01') || secteurs[0] || null;
+  const secteurPt = secteurs.find(f => { try { return turf.booleanPointInPolygon(pt, f); } catch { return false; } }) || secteurs.find(f => ccConstructible(f.properties)) || secteurs[0] || null;
   for (const f of [...feats(supS), ...feats(supL), ...feats(supP)]) f.properties.nomsuplitt = fixEnc(f.properties.nomsuplitt);
   return {
     docs, details, rnu, littoral, cc, secteurs, docCommune,
-    zone: feats(zone)[0] || (cc && secteurPt ? { ...secteurPt, properties: { ...secteurPt.properties, typezone: ['01', '03'].includes(secteurPt.properties.typesect) ? 'U' : 'N', cc: true } } : null),
+    zone: feats(zone)[0] || (cc && secteurPt ? { ...secteurPt, properties: { ...secteurPt.properties, typezone: ccConstructible(secteurPt.properties) ? 'U' : 'N', cc: true } } : null),
     prescriptions: [...feats(psurf), ...feats(plin), ...feats(ppct)],
     infos: feats(info),
     sup: [...feats(supS), ...feats(supL), ...feats(supP)],
@@ -274,7 +276,7 @@ export async function nature(parcel) {
   const k = ['pn', 'pnr', 'natura-habitat', 'natura-oiseaux', 'znieff1', 'znieff2', 'rnn', 'rnr'];
   const r = await Promise.allSettled(k.map(x => apicarto(`nature/${x}`, g)));
   const out = {};
-  k.forEach((x, i) => { out[x] = r[i].status === 'fulfilled' ? (r[i].value.features || []).map(f => ({ nom: fixEnc(f.properties.nom || f.properties.sitename || f.properties.nom_site || ''), url: f.properties.url || '', code: f.properties.sitecode || f.properties.id_mnhn || '' })) : null; });
+  k.forEach((x, i) => { out[x] = r[i].status === 'fulfilled' ? (r[i].value.features || []).map(f => ({ nom: fixEnc(f.properties.nom || f.properties.sitename || f.properties.nom_site || ''), url: f.properties.url || '', code: f.properties.sitecode || f.properties.id_mnhn || '', id: f.properties.id_local || '' })) : null; });
   out.erreurs = k.filter((x, i) => r[i].status === 'rejected');
   return out;
 }

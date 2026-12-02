@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796225356';
-import * as Geo from './geo.js?v=1796225356';
-import * as R from './rules.js?v=1796225356';
-import * as A from './analysis.js?v=1796225356';
-import * as RL from './relecture.js?v=1796225356';
-import { reportHTML } from './report.js?v=1796225356';
-import * as PA from './parti.js?v=1796225356';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796225356';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796225356';
+import * as D from './data.js?v=1796225737';
+import * as Geo from './geo.js?v=1796225737';
+import * as R from './rules.js?v=1796225737';
+import * as A from './analysis.js?v=1796225737';
+import * as RL from './relecture.js?v=1796225737';
+import { reportHTML } from './report.js?v=1796225737';
+import * as PA from './parti.js?v=1796225737';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796225737';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796225737';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -276,7 +276,7 @@ function exclusions() {
   for (const p of S.rules.empriseGraphique || []) ex.push(p); // emprise 0 % dessinée sur le plan
   if (S.rules.reculCimetiere > 0) for (const c of S.cimetieres) if (c.dist <= S.rules.reculCimetiere + 5) { try { ex.push(turf.buffer(c.f, S.rules.reculCimetiere, { units: 'meters' })); } catch {} }
   if (S.gpu.cc && S.gpu.secteurs?.length) { // hors secteur constructible de la carte communale
-    const zc = S.gpu.secteurs.filter(f => f.properties.typesect === '01');
+    const zc = S.gpu.secteurs.filter(f => D.ccConstructible(f.properties));
     try { let u = zc[0]; for (const f of zc.slice(1)) u = turf.union(turf.featureCollection([u, f])) || u; const d = u ? turf.difference(turf.featureCollection([turf.feature(S.parcel.geometry), u])) : S.parcel; if (d) ex.push(d); } catch {}
   }
   for (const e of S.eau) if (e.dist <= (S.rules.reculCoursEau || 0) + 5) { try { ex.push(turf.buffer(e.f, S.rules.reculCoursEau, { units: 'meters' })); } catch {} }

@@ -117,6 +117,11 @@ export function reglesGraphiques(rules, prescriptions, parcel) {
       r.cesSource = `Plan de zonage (Géoportail) : emprise fixée par polygones sur la parcelle (${parts.join(', ')}), soit ${r.ces} % en moyenne`;
       if (r.urbain && /tissu urbain dense/.test(rules.cesSource || '')) r.cesSource += ' (remplace la valeur type)';
       r.empriseGraphique = emp.filter(x => +x.pct === 0).map(x => x.p);
+      // Emprise 100 % dessinée : le plan veut un bâti d'une limite à l'autre sur cette partie
+      const plein = emp.filter(x => +x.pct === 100).reduce((t, x) => t + inter(x.p), 0);
+      if (plein > 0.3 * A) {
+        for (const k of ['reculLimites', 'reculVoie']) if (faible(k) && r[k] > 0) { r[k] = 0; r[k + 'Source'] = `Plan de zonage : emprise constructible 100 % sur ${Math.round(plein)} m², donc bâti en continu (valeur ${rules[k]} m écartée)`; }
+      }
     }
   }
   // Hauteur : « Hauteur façade / hauteur absolue : NR/22 », « Périmètre d'application de la hauteur de façade » (txt 7.00)
@@ -247,7 +252,8 @@ export function regexRules(text, label = '') {
   if ((m = /(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)\s?(?:minimum|au moins)?\s?(?:de|par rapport à) l.alignement(?![^.]{0,80}services publics)/i.exec(t))) set('reculVoie', num(m[1]), m);
   else if ((m = /(?:implantées?|s'implantent)[^.]{0,40}?(?:à l'alignement|en limite de référence)/i.exec(t))) set('reculVoie', 0, m);
   else if ((m = /(?:voies?|emprises? publiques?|alignement)(?:(?!services publics|intérêt collectif)[^.]){0,160}?(?:recul|retrait)[^.]{0,60}?(?:minimum|minimal|au moins|d'au moins)?[^.]{0,20}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('reculVoie', num(m[1]), m);
-  if ((m = /limites? séparatives?[^.]{0,200}?(?:au moins|minimum|minimale|ne peut être inférieur[e]? à|avec un minimum de)[^.]{0,40}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('reculLimites', num(m[1]), m);
+  if ((m = /d.une limite séparative (?:latérale )?à l.autre|(?:implantées?|s.implanter|édifiées?) (?:obligatoirement )?sur (?:les deux|chacune des) limites? séparatives?/i.exec(t))) set('reculLimites', 0, m, 'reculLimitesSource', ' Ordre continu : d\'une limite à l\'autre.');
+  else if ((m = /limites? séparatives?[^.]{0,200}?(?:au moins|minimum|minimale|ne peut être inférieur[e]? à|avec un minimum de)[^.]{0,40}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('reculLimites', num(m[1]), m);
   else if ((m = /implantées? sur (?:les deux |l'une des |une )?limites? séparatives?/i.exec(t))) set('reculLimites', 0, m);
   if ((m = /(?:pleine terre|espaces? verts?)[^.]{0,120}?(\d{1,2})\s?%/i.exec(t))) set('pleineTerre', num(m[1]), m);
   // Distance entre bâtiments sur un même terrain
