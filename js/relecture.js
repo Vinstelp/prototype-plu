@@ -1,6 +1,6 @@
 // Agent relecteur : croise les résultats pour repérer les incohérences.
 // Sans clé : contrôles codés en dur + recherche dans les annexes PDF. Avec clé : Claude relit tout le dossier.
-import { askClaude, pdfPages } from './rules.js?v=1796208720';
+import { askClaude, pdfPages } from './rules.js?v=1796209344';
 
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
 const defaut = src => !src || /défaut/i.test(src);
@@ -84,7 +84,7 @@ export async function lireAnnexes(S, onProgress) {
       const h = await fetch(url, { method: 'HEAD' });
       const taille = +h.headers.get('content-length') || 0;
       if (!h.ok || taille > 15e6) { res.push({ doc: d.f, url, lu: false, raison: !h.ok ? 'inaccessible' : 'trop lourd' }); continue; }
-      const pages = await pdfPages(url);
+      const pages = await Promise.race([pdfPages(url), new Promise((_, ko) => setTimeout(() => ko(new Error('délai dépassé')), 45000))]); // une annexe qui ne répond pas ne bloque pas la relecture
       const extraits = [];
       pages.forEach((t, k) => {
         const tt = t.replace(/\s+/g, ' ');

@@ -208,7 +208,9 @@ export function reglesDuWeb(rules, trou) {
   const src = `Lu sur le web (Exa), à vérifier dans le règlement : ${(o.resume || '').slice(0, 220)}${trou.sources[0] ? ` — ${trou.sources[0]}` : ''}`;
   const r = { ...rules }; let n = 0;
   const put = (k, v, min, max) => { if (typeof v === 'number' && v >= min && v <= max && /défaut|valeur type/i.test(r[k + 'Source'] || '')) { r[k] = v; r[k + 'Source'] = src; n++; } };
-  put('hauteur', o.hauteur_m, 3, 80); put('ces', o.emprise_pct, 0, 100); put('reculVoie', o.recul_voie_m, 0, 40); put('reculLimites', o.recul_limites_m, 0, 30);
+  put('hauteur', o.hauteur_m, 3, 80); put('ces', o.emprise_pct, 0, 100); put('reculVoie', o.recul_voie_m, 0, 40);
+  // En ordre continu, le recul « aux limites » cité par le web vise souvent le fond de parcelle : on garde la mitoyenneté
+  if (!(rules.urbain && /continu|mitoyen|lat[ée]ral|sur (?:les |une )?limites?/i.test(o.resume || ''))) put('reculLimites', o.recul_limites_m, 0, 30);
   put('stationnement', o.stationnement_par_logement, 0, 4); put('logementSocial', o.logement_social_pct, 0, 100);
   if (o.logements_autorises === 'non') (r.notes = [...(r.notes || [])]).push(`D'après le web, la zone n'autorise pas les logements (${(o.resume || '').slice(0, 80)}) : à vérifier.`);
   return n || o.logements_autorises === 'non' ? r : null;

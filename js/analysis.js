@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796208720';
+import { askClaude } from './rules.js?v=1796209344';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -32,6 +32,9 @@ export function analyse(ctx) {
       stecal ? `Le libellé du PLU dit : « ${long} ». C'est un secteur de taille et de capacité limitées (STECAL) réservé à cet usage : des logements ordinaires n'y sont pas prévus.` : `Les constructions nouvelles y sont en principe interdites, sauf exceptions très encadrées.${long ? ` Libellé du PLU : « ${long} ».` : ''}`,
       `PLU, zone ${z.libelle}`, stecal ? "Seules les constructions liées à la vocation du secteur sont admises : vérifier le règlement du STECAL, ou viser un autre terrain." : "Vérifier les secteurs de taille et de capacité limitées (STECAL) ou une évolution du PLU.");
   }
+  // Trou comblé par la recherche web : la zone n'admet pas de logements nouveaux
+  const tr = (ctx.trous || []).find(t => t.cle === 'regles' && t.reponse?.zone_trouvee && t.reponse.logements_autorises === 'non');
+  if (tr) add('Règlement', 'majeur', "D'après le web, la zone n'admet pas de nouveaux logements", (tr.reponse.resume || '').slice(0, 400), `Recherche web (Exa) : ${tr.sources?.[0] || ''}`, 'À confirmer dans le règlement de la zone avant toute étude.', { web: true });
   // Libellé long de la zone : il dit parfois l'essentiel (érosion, risque, vocation)
   if (z.typezone === 'U' || /^AU/.test(z.typezone || '')) {
     if (/[ée]rosion|trait de c[ôo]te|recul du littoral/i.test(long)) add('Risques', 'bloquant', 'Zone exposée à l\'érosion du littoral', `Le PLU décrit la zone ainsi : « ${long} ». Dans ces secteurs, les constructions nouvelles qui augmentent la capacité d'accueil sont en général interdites.`, `PLU, zone ${z.libelle}`, "Lire le règlement de la zone et la carte locale d'exposition au recul du trait de côte avant toute esquisse.");
@@ -77,12 +80,12 @@ export function analyse(ctx) {
 
   // Prescriptions graphiques : tout ce que le plan place sur la parcelle
   const libP = p => `${p.properties.libelle || ''} ${p.properties.txt || ''}`;
-  const remarq = gpu.prescriptions.filter(p => /patrimoin|remarquable|L\.?\s?151-1[89]|L\.?\s?123-1-5|à protéger|protégé|façade|bâti.*intérêt/i.test(libP(p)) || p.properties.typepsc === '07');
+  const remarq = gpu.prescriptions.filter(p => /patrimoin|remarquable|L\.?\s?151-1[89]|L\.?\s?123-1-5|à protéger|protégé|bâti.*intérêt/i.test(libP(p)) || (p.properties.typepsc === '07' && !/hauteur|emprise|p[ée]rim[eè]tre d.application/i.test(libP(p)))) && !/non prot[ée]g/i.test(libP(p));
   if (remarq.length) add('Patrimoine', 'majeur', `Élément remarquable protégé par le PLU : ${[...new Set(remarq.map(p => p.properties.libelle))].join(', ')}`,
     "Le PLU protège un bâtiment, une façade, un mur, un arbre ou un ensemble paysager sur le terrain : démolition et transformation sont encadrées, souvent soumises à permis de démolir.",
     'PLU, prescription graphique (L.151-19 ou L.151-23)', "Repérer précisément l'élément sur le plan de zonage et bâtir le projet autour, ou démontrer son absence d'intérêt avant toute démolition.");
   const linImpl = gpu.prescriptions.filter(p => /recul|marge|alignement|implantation|polygone d.implantation|bande/i.test(libP(p)) && !remarq.includes(p) && !papag.includes(p));
-  if (linImpl.length) add('Règlement', 'majeur', `Règle d'implantation dessinée sur le plan : ${[...new Set(linImpl.map(p => p.properties.libelle))].join(', ')}`,
+  if (linImpl.length) add('Règlement', linImpl.some(p => /recul|marge|alignement|polygone/i.test(libP(p))) ? 'majeur' : 'mineur', `Règle d'implantation dessinée sur le plan : ${[...new Set(linImpl.map(p => p.properties.libelle))].join(', ')}`,
     "Le plan de zonage fixe ici une marge de recul, un alignement ou un polygone d'implantation qui s'impose en plus du règlement écrit.", 'PLU, prescription graphique',
     "Reporter la ligne du plan sur le relevé de géomètre avant d'esquisser.");
   const autres = gpu.prescriptions.filter(p => !remarq.includes(p) && !linImpl.includes(p) && !papag.includes(p) && !er.includes(p) && !ebc.includes(p) && !mix.includes(p) && !/OAP|orientation/i.test(libP(p)));
@@ -170,7 +173,8 @@ export function analyse(ctx) {
     const boueSeule = cn.every(x => /boue/i.test(x.risque) && !/inondation/i.test(x.risque));
     const recents = cn.filter(x => +x.debut.slice(-4) >= new Date().getFullYear() - 15).length;
     const quoi = mer ? 'submersion marine ou inondation' : boueSeule ? 'coulées de boue' : 'inondation ou coulée de boue';
-    add('Eau', recents >= 2 || (cn.length >= 3 && (ru?.traverse || ru?.axeProche || inondAdresse)) ? 'majeur' : 'mineur', `${cn.length} arrêté(s) de catastrophe naturelle (${quoi}) sur la commune`,
+    const signeIci = ru?.traverse || ru?.axeProche || inondAdresse || (risques.azi || []).length > 0;
+    add('Eau', (recents >= 2 || cn.length >= 3) && signeIci ? 'majeur' : 'mineur', `${cn.length} arrêté(s) de catastrophe naturelle (${quoi}) sur la commune`,
       `Événements reconnus : ${cn.slice(0, 4).map(x => x.debut).join(', ')}${cn.length > 4 ? ' et avant' : ''}${recents ? `, dont ${recents} dans les 15 dernières années` : ''}. Ils concernent la commune, pas forcément ce terrain : il faut les localiser.`,
       'Géorisques, arrêtés CatNat (GASPAR)', mer ? "Demander la cote de référence marine (PPR littoral ou porter à connaissance) et caler le plancher habitable au-dessus." : boueSeule ? "Demander en mairie l'emprise des coulées passées, protéger le côté amont et caler les seuils au-dessus du terrain naturel." : "Demander en mairie les rues touchées lors de ces événements ; si le terrain l'a été, plancher bas surélevé et pas de sous-sol.");
   }
@@ -184,7 +188,7 @@ export function analyse(ctx) {
   const rga = risques.rga?.codeExposition;
   if (rga === '3') add('Risques', 'majeur', 'Argiles : exposition forte', "Retrait-gonflement des argiles : étude géotechnique obligatoire à la vente du terrain et fondations adaptées.", 'Géorisques, RGA', "Commander une étude G1 tôt et budgéter des fondations plus profondes.");
   else if (rga === '2') add('Risques', 'mineur', 'Argiles : exposition moyenne', "Étude géotechnique obligatoire à la vente du terrain, fondations à adapter.", 'Géorisques, RGA', "Commander une étude G1 avant l'offre.");
-  if ((risques.cavites || []).length) add('Risques', 'majeur', `${risques.cavites.length} cavité(s) souterraine(s) à moins de 500 m`, "Carrières, caves ou effondrements possibles : sondages à prévoir.", 'Géorisques, cavités', "Faire réaliser des sondages avant de fixer l'implantation.");
+  if ((risques.cavites || []).length) add('Risques', (risques.adresse || []).some(x => /cavit|effondr|mouvement/i.test(x.libelle) && /existant|concern/i.test(x.adresse || '')) ? 'majeur' : 'mineur', `${risques.cavites.length} cavité(s) souterraine(s) à moins de 500 m`, "Carrières, caves ou effondrements possibles : sondages à prévoir.", 'Géorisques, cavités', "Faire réaliser des sondages avant de fixer l'implantation.");
   const sis = /(\d)/.exec(risques.sismicite || '')?.[1];
   if (sis === '5') add('Risques', 'majeur', 'Sismicité 5 (forte)', "Règles parasismiques les plus exigeantes de France (Eurocode 8) : structure, fondations et hauteur en dépendent, avec un surcoût de structure sensible.", 'Géorisques, zonage sismique', "Associer un bureau d'études structure dès l'esquisse et budgéter le surcoût parasismique.");
   else if (sis === '4') add('Risques', 'mineur', 'Sismicité 4 (moyenne)', "Règles parasismiques obligatoires pour les logements collectifs (Eurocode 8) : contrôle technique et attestation au dépôt du permis.", 'Géorisques, zonage sismique', "Prévoir l'attestation parasismique au permis et une structure régulière.");
@@ -196,7 +200,7 @@ export function analyse(ctx) {
     else if (/canalisation|mati[eè]res dangereuses/i.test(t.libelle)) add('Risques', ici ? 'mineur' : 'info', `Canalisation de matières dangereuses ${ici ? 'à proximité du terrain' : 'sur la commune'}`, `${t.libelle} : ${t.adresse || t.commune || ''}. Gaz ou hydrocarbures sous pression : servitude d'utilité publique avec des distances où les immeubles sont limités.`, 'Géorisques, rapport « mes risques »', ici ? "Demander à l'exploitant la bande d'effets et vérifier la servitude I1 ou I3 au Géoportail." : '');
     else if (/ICPE|install|industri|seveso|nucl[ée]aire|technolog/i.test(t.libelle) && ici) add('Risques', /seveso|PPRT|nucl/i.test(t.libelle) ? 'majeur' : 'mineur', `${t.libelle} à proximité`, `Statut à l'adresse : ${t.adresse}.`, 'Géorisques, rapport « mes risques »', "Vérifier le périmètre de danger (PPRT) et les nuisances.");
   }
-  if (gpu.littoral) add('Règlement', 'majeur', 'Commune littorale : loi Littoral', "L'urbanisation nouvelle doit se faire en continuité des agglomérations et villages ; dans la bande des 100 m du rivage hors zone urbanisée, toute construction est interdite ; dans les espaces proches du rivage, l'extension doit rester limitée.", 'API Carto, communes littorales', "Situer le terrain par rapport au rivage (bande des 100 m, espaces proches) et à l'enveloppe urbaine existante.");
+  if (gpu.littoral) add('Règlement', z.typezone === 'U' ? 'mineur' : 'majeur', 'Commune littorale : loi Littoral', "L'urbanisation nouvelle doit se faire en continuité des agglomérations et villages ; dans la bande des 100 m du rivage hors zone urbanisée, toute construction est interdite ; dans les espaces proches du rivage, l'extension doit rester limitée.", 'API Carto, communes littorales', "Situer le terrain par rapport au rivage (bande des 100 m, espaces proches) et à l'enveloppe urbaine existante.");
   if (dom) {
     add('Risques', 'mineur', 'Outre-mer : vents cycloniques', "Les règles de construction paracycloniques s'appliquent (toitures, menuiseries, ancrages).", 'Règles de construction outre-mer', "Prévoir les règles paracycloniques dans le chiffrage de la structure et des menuiseries.");
     if (gpu.littoral) add('Règlement', 'mineur', 'Zone des 50 pas géométriques (à vérifier)', "Sur le littoral des Antilles, de la Réunion et de la Guyane, une bande d'environ 81 m depuis le rivage appartient en principe à l'État : on ne peut y construire qu'après cession ou autorisation.", 'Code général de la propriété des personnes publiques (L5111-1)', "Vérifier auprès de la DEAL que la parcelle est hors de la zone des 50 pas.");
@@ -219,7 +223,7 @@ export function analyse(ctx) {
       `Environ ${fmt(best.terrassement)} m³ de terre à déplacer avec l'implantation la plus dense, ${fmt(t.terrassement)} m³ avec une autre orientation.`,
       'Relief IGN + moteur d\'implantation', `Scénario « ${t.label} » : ${Math.round(100 * t.sdp / best.sdp)} % de la surface pour ${Math.round(100 - 100 * t.terrassement / best.terrassement)} % de terrassement en moins.`);
   }
-  if (((risques.azi || []).length || (c && c.dist <= 30)) && rules.stationnement > 0) add('Croisement', 'majeur', 'Eau et parking enterré',
+  if ((inondAdresse || (c && c.dist <= 30)) && rules.stationnement > 0) add('Croisement', 'majeur', 'Eau et parking enterré',
     "Zone inondable ou cours d'eau proche : un parking en sous-sol risque d'être interdit ou très coûteux (cuvelage, pompes).", 'Croisement eau + règlement',
     "Prévoir le stationnement en rez-de-chaussée ou semi-enterré, et le compter dans l'emprise.");
   if (best && rules.ces > 0) {
@@ -232,11 +236,11 @@ export function analyse(ctx) {
     add('Existant', 'info', `Déjà bâti : environ ${fmt(ex.sdp)} m² de plancher`, `${fmt(ex.emprise)} m² au sol, ${ex.niveauxMax} niveau(x)${ex.hauteurMax ? `, ${fmt(ex.hauteurMax, 1)} m de haut` : ''}${ex.logements ? `, ${ex.logements} logement(s)` : ''}. Estimation : emprise × niveaux × 0,85.`, 'BD TOPO (IGN), bâtiments');
     // Immeuble collectif, ou bâti dense en usage : la maîtrise foncière devient le sujet (une maison seule se rachète d'un bloc)
     const occupe = (ex.logements || 0) >= 2 || (ex.logements !== 1 && ex.emprise > 0.35 * parcelArea && ex.niveauxMax >= 3) || ((ex.usages || []).some(u => /Commercial|Tertiaire|Industriel/i.test(u)) && ex.sdp > 500);
-    if (occupe) add('Existant', 'majeur', `Terrain occupé${ex.logements ? ` : ${ex.logements} logements existants` : ` : ${fmt(ex.sdp)} m² de plancher existants`}`,
+    if (occupe) add('Existant', (ex.logements || 0) >= 3 || !ex.logements ? 'majeur' : 'mineur', `Terrain occupé${ex.logements ? ` : ${ex.logements} logements existants` : ` : ${fmt(ex.sdp)} m² de plancher existants`}`,
       `Le terrain porte un immeuble en usage (${(ex.usages || []).join(', ').toLowerCase() || 'usage inconnu'}). Avant tout projet il faut maîtriser le foncier : copropriété à racheter en entier, locataires à reloger, commerces avec bail. C'est souvent ce qui décide, plus que le PLU.`,
       'BD TOPO (IGN), bâtiments', psmv ? "Viser la réhabilitation de l'immeuble (et une surélévation si le PSMV l'autorise), pas la démolition." : "Viser d'abord la réhabilitation ou la surélévation ; la démolition-reconstruction suppose d'acheter tous les lots et de reloger.", { occupe: true });
     if (psmv && occupe) add('Existant', 'majeur', 'Démolition exclue a priori (secteur sauvegardé)', "Dans un PSMV, les immeubles anciens sont presque tous à conserver : le scénario de construction neuve n'est qu'un calcul théorique.", 'PSMV', "Partir de l'immeuble existant : réhabilitation, changement de destination, surélévation si autorisée.", { psmv: true });
-    if (rules.ces > 0 && !/défaut|valeur type/i.test(rules.cesSource || '') && ex.emprise > parcelArea * rules.ces / 100 * 1.02) add('Existant', 'majeur', "Le bâti existant dépasse l'emprise autorisée",
+    if (rules.ces > 0 && !/défaut|valeur type/i.test(rules.cesSource || '') && ex.emprise > parcelArea * rules.ces / 100 * 1.02) add('Existant', psmv ? 'mineur' : 'majeur', "Le bâti existant dépasse l'emprise autorisée",
       `${fmt(ex.emprise)} m² au sol aujourd'hui pour ${fmt(parcelArea * rules.ces / 100)} m² autorisés (${rules.ces} %). Une reconstruction devrait être plus petite au sol.`, 'BD TOPO + règlement (emprise)',
       "Garder le bâtiment et le réhabiliter ou le surélever : les travaux qui n'aggravent pas l'écart à la règle restent possibles. Une démolition-reconstruction perd ce droit acquis.");
     if (best && best.sdp < ex.sdp * 0.95) add('Existant', occupe || psmv ? 'mineur' : 'majeur', 'Démolir pour reconstruire ferait perdre de la surface',
