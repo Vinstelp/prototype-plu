@@ -167,7 +167,7 @@ export function trous(S) {
   const defaut = k => /défaut|valeur type/i.test(r[k + 'Source'] || '');
   const nbDef = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(defaut).length;
   if (z.libelle && !['rnu', 'cc'].includes(r.origine) && !S.gpu?.cc && (nbDef >= 2 || ['zone-introuvable', 'pas-de-pdf', 'erreur'].includes(S.rulesState)))
-    t.push({ cle: 'regles', titre: `Règles de la zone ${z.libelle}`, pourquoi: S.rulesState === 'ok-motifs' ? `${nbDef} règles sur 4 non trouvées dans le règlement` : 'règlement illisible ou zone absente du PDF',
+    t.push({ cle: 'regles', titre: `Règles de la ${/^zone/i.test(z.libelle) ? '' : 'zone '}${z.libelle}`.replace('la Zone', 'la zone'), pourquoi: S.rulesState === 'ok-motifs' ? `${nbDef} règles sur 4 non trouvées dans le règlement` : 'règlement illisible ou zone absente du PDF',
       query: `Règlement du PLU de ${commune}${S.gpu?.details?.title ? ` (${S.gpu.details.title})` : ''}, zone ${z.libelle}${z.libelong ? ` « ${z.libelong} »` : ''} : vocation de la zone, hauteur maximale, emprise au sol, implantation par rapport aux voies et aux limites séparatives, stationnement, logements sociaux. Donne les valeurs chiffrées de cette zone.`,
       schema: SCH_REGLES });
   if (!S.gpu?.docs?.length && S.gpu?.rnu === false)

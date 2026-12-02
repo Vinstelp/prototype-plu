@@ -1,9 +1,9 @@
 // Parti d'aménagement : à partir des contraintes croisées (eau, pente, soleil, rue, voisins, patrimoine),
 // on déduit comment implanter et orienter les logements, et pourquoi. Version par règles (sans clé),
 // puis version Claude (avec clé) qui reprend le même format.
-import { localFrame, azText } from './geo.js?v=1796209893';
-import { askClaude } from './rules.js?v=1796209893';
-import { permisRecent, eauCatnat } from './planche.js?v=1796209893';
+import { localFrame, azText } from './geo.js?v=1796210230';
+import { askClaude } from './rules.js?v=1796210230';
+import { permisRecent, eauCatnat } from './planche.js?v=1796210230';
 
 const cote = az => azText(az).replace(/^l'|^le /, '');
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });

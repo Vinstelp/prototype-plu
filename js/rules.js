@@ -97,9 +97,17 @@ async function pdfjs() {
 }
 
 // Texte des pages (avec progression)
-export async function pdfPages(url, onProgress) {
+// Un délai dépassé détruit le chargement : sinon le PDF bloqué occupe le lecteur et bloque les lectures suivantes
+export async function pdfPages(url, onProgress, delaiMs = 90000) {
   const lib = await pdfjs();
-  const doc = await lib.getDocument({ url, disableAutoFetch: false, isEvalSupported: false }).promise;
+  const task = lib.getDocument({ url, disableAutoFetch: false, isEvalSupported: false });
+  let fini = false;
+  const minuterie = setTimeout(() => { if (!fini) task.destroy(); }, delaiMs);
+  try { return await lirePages(await task.promise, onProgress, () => fini); }
+  catch (e) { throw fini ? e : new Error(`le PDF ne répond pas (${Math.round(delaiMs / 1000)} s) ou est illisible`); }
+  finally { fini = true; clearTimeout(minuterie); }
+}
+async function lirePages(doc, onProgress) {
   const pages = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const p = await doc.getPage(i);

@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796209893';
-import * as Geo from './geo.js?v=1796209893';
-import * as R from './rules.js?v=1796209893';
-import * as A from './analysis.js?v=1796209893';
-import * as RL from './relecture.js?v=1796209893';
-import { reportHTML } from './report.js?v=1796209893';
-import * as PA from './parti.js?v=1796209893';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796209893';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796209893';
+import * as D from './data.js?v=1796210230';
+import * as Geo from './geo.js?v=1796210230';
+import * as R from './rules.js?v=1796210230';
+import * as A from './analysis.js?v=1796210230';
+import * as RL from './relecture.js?v=1796210230';
+import { reportHTML } from './report.js?v=1796210230';
+import * as PA from './parti.js?v=1796210230';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796210230';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796210230';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -325,7 +325,7 @@ async function readReglement(force) {
     if (!S.pages || force) {
       S.rulesState = 'pdf'; render();
       // Un PDF qui ne répond pas ne doit pas bloquer la suite (recherches ciblées, relecture)
-      S.pages = await Promise.race([R.pdfPages(url, (i, n) => { if (id === runId) status(`Lecture du règlement : page ${i} sur ${n}…`, 45 + 30 * i / n); }), new Promise((_, ko) => setTimeout(() => ko(new Error('le PDF du règlement ne répond pas (délai de 90 s dépassé)')), 90000))]);
+      S.pages = await R.pdfPages(url, (i, n) => { if (id === runId) status(`Lecture du règlement : page ${i} sur ${n}…`, 45 + 30 * i / n); }, 90000);
     }
     if (id !== runId) return;
     S.zp = R.zonePages(S.pages, S.zone.properties.libelle);
@@ -333,7 +333,7 @@ async function readReglement(force) {
     if (!S.zp || S.pages.length < 3) {
       for (const u of D.reglementFichiers(S.zone, S.gpu.details).filter(u => u !== url).slice(0, 6)) {
         status(`Le règlement est en plusieurs fichiers : lecture de ${esc(decodeURIComponent(u.split('/').pop()))}…`, 70);
-        try { const pg = await Promise.race([R.pdfPages(u), new Promise((_, ko) => setTimeout(() => ko(new Error('délai')), 60000))]); const zp = R.zonePages(pg, S.zone.properties.libelle); if (zp) { S.pages = pg; S.zp = zp; S.reglementUrl = u; break; } } catch {}
+        try { const pg = await R.pdfPages(u, null, 60000); const zp = R.zonePages(pg, S.zone.properties.libelle); if (zp) { S.pages = pg; S.zp = zp; S.reglementUrl = u; break; } } catch {}
         if (id !== runId) return;
       }
     }
