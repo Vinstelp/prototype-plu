@@ -1,10 +1,10 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796244717';
-import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796244717';
-import { lectureBilans } from './analysis.js?v=1796244717';
-import { axeTexte } from './parti.js?v=1796244717';
+import { SOURCES, refTexte } from './data.js?v=1796244811';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796244811';
+import { lectureBilans } from './analysis.js?v=1796244811';
+import { axeTexte } from './parti.js?v=1796244811';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -62,6 +62,8 @@ export function noteHTML(S, level, h) {
   const l4 = `${pa ? `<b>${esc(pa.type)} n° ${esc(pa.numero || '')}</b> accordé en ${esc(mois(pa.date))} : ${pa.logements || 1} logement(s), ${fmt(pa.surfHab)} m²${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain déclaré` : ''}.` : S.permis?.ici?.length ? `${S.permis.ici.length} autorisation(s) depuis 2013, la dernière : ${esc(S.permis.ici[0].type || '')} ${esc(S.permis.ici[0].nature.toLowerCase())} (${esc(S.permis.ici[0].etat)}, ${esc(mois(S.permis.ici[0].date))}).` : S.permis?.erreur ? 'Base Sitadel indisponible au moment de l\'étude.' : 'Aucune autorisation enregistrée sur le terrain depuis 2013 (Sitadel).'}${hist.length ? ' ' + titres(hist) + '.' : ''}`;
   // lecture volumétrique
   const sc = [];
+  const capA = S.agent?.resultat?.capacite;
+  if (capA?.programme) sc.push(`<b>Capacité vérifiée par l'agent IA</b> : ${esc(capA.programme)}${capA.base ? ` (${esc(capA.base)})` : ''}${S.bilanAgent ? `, charge foncière ${S.bilanAgent.alerte === 'non-rentable' ? 'négative' : `≈ ${fmt(S.bilanAgent.prixTerrain / 1000)} k€`}` : ''}. Elle prime sur les volumes géométriques ci-dessous${S.bloque ? ', qui restent théoriques tant que la zone est fermée' : ''}.`);
   if (S.oap?.logements) sc.push(`<b>Programme de l'OAP</b> (${esc(S.oap.nom || 'OAP')}) : ${S.oap.logements} logements${S.oap.densite ? `, ${fmt(S.oap.densite, 1)} logements/ha` : ''}, sur un périmètre de ${fmt(S.oap.aireTotale)} m² dont ${fmt(100 * S.oap.partDeLOAP)} % sur ce terrain. C'est la référence de la commune ; il prime sur les volumes ci-dessous.`);
   if (pa) sc.push(`<b>Permis accordé</b> : ${fmt(pa.surfHab)} m², la référence déjà acceptée par la commune.`);
   const ordre = [ri, S.picks.findIndex(x => x.cle === 'maisons'), ...S.picks.map((_, i) => i)].filter((i, k, a) => i >= 0 && a.indexOf(i) === k).slice(0, 3);
