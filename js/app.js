@@ -1,8 +1,8 @@
-import * as D from './data.js';
-import * as Geo from './geo.js';
-import * as R from './rules.js';
-import * as A from './analysis.js';
-import { reportHTML } from './report.js';
+import * as D from './data.js?v=1796190910';
+import * as Geo from './geo.js?v=1796190910';
+import * as R from './rules.js?v=1796190910';
+import * as A from './analysis.js?v=1796190910';
+import { reportHTML } from './report.js?v=1796190910';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
