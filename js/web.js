@@ -8,7 +8,7 @@ const SCHEMA = {
   type: 'object', required: ['elements', 'pistes'],
   properties: {
     elements: {
-      type: 'array', maxItems: 12,
+      type: 'array', maxItems: 15,
       items: {
         type: 'object', required: ['categorie', 'constat', 'impact_projet', 'source_url'],
         properties: {
@@ -103,7 +103,7 @@ export async function rechercheWeb(cfg, ctx, getS, onEtape) {
   const d = await appel(cfg, '/search', { query: res.prompt, type: 'deep', systemPrompt: SYSTEME, outputSchema: SCHEMA, numResults: 10, contents: { highlights: true } });
   const o = sortie(d);
   res.cout += cout(d);
-  res.elements = (o.elements || []).filter(e => /^https?:\/\//.test(e.source_url || ''));
+  res.elements = (o.elements || []).filter(e => typeof e?.constat === 'string' && typeof e.source_url === 'string' && /^https?:\/\//.test(e.source_url));
   const vues = new Set(res.elements.map(e => e.source_url));
 
   const S = getS();
