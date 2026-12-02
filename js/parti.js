@@ -1,9 +1,9 @@
 // Parti d'aménagement : à partir des contraintes croisées (eau, pente, soleil, rue, voisins, patrimoine),
 // on déduit comment implanter et orienter les logements, et pourquoi. Version par règles (sans clé),
 // puis version Claude (avec clé) qui reprend le même format.
-import { localFrame, azText } from './geo.js?v=1796236319';
-import { askClaude } from './rules.js?v=1796236319';
-import { permisRecent, eauCatnat } from './planche.js?v=1796236319';
+import { localFrame, azText } from './geo.js?v=1796239169';
+import { askClaude } from './rules.js?v=1796239169';
+import { permisRecent, eauCatnat } from './planche.js?v=1796239169';
 
 const cote = az => azText(az).replace(/^l'|^le /, '');
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -83,9 +83,9 @@ export function partiLocal(S) {
   if (S.voies?.some(v => v.L) && r.prospectVoie) { const v = S.voies.find(v => v.L); obs(`La façade d'en face est à ${fmt(v.L, 1)} m.`, `Avec la règle H ≤ ${r.prospectVoie}×L + ${fmt(r.prospectVoieAjout, 1)} m, la façade sur rue ne peut pas dépasser environ ${fmt(r.prospectVoie * v.L + r.prospectVoieAjout, 1)} m : au-delà, les étages reculent en gradins.`, r.prospectVoieSource || 'Règlement'); }
   for (const m of L.mitoyens.slice(0, 2)) obs(`Un bâtiment voisin de ${fmt(m.hauteur)} m est collé à la limite côté ${cote(m.dir)}.`, r.reculLimites <= 0.5 ? 'On peut s\'adosser à son pignon : pas de vue perdue, pas de mur aveugle nouveau.' : `Le recul de ${fmt(r.reculLimites, 1)} m s'applique quand même : on garde un espace entre les deux.`, 'BD TOPO (IGN)');
   if (L.ombreSud) obs(`Un immeuble de ${fmt(L.ombreSud)} m se trouve au sud, à moins de 25 m.`, 'Le bas du terrain côté sud sera à l\'ombre l\'hiver : les pièces de vie gagnent à être en étage ou décalées vers le nord de la parcelle.', 'BD TOPO (IGN)');
-  const pat = S.patrimoine?.[0], ac1 = S.gpu?.sup?.some(s => /^ac1/i.test(s.properties.suptype || ''));
+  const pat = S.patrimoine?.find(q => q.genre !== 'paysager'), ac1 = S.gpu?.sup?.some(s => /^ac1/i.test(s.properties.suptype || ''));
   if (ac1) obs('La parcelle est dans les abords d\'un monument historique.', "L'Architecte des Bâtiments de France donnera son avis : volumes, toitures et matériaux doivent prolonger la rue existante.", 'Servitude AC1');
-  for (const q of (S.patrimoine || []).filter((q, i) => i === 0 || q.dist <= 60).slice(0, 3)) obs(`${q.nom || q.libelle} est à ${q.dist} m (élément remarquable du PLU).`, q.dist <= 30 ? 'Le projet sera vu avec lui depuis la rue : hauteur et gabarit doivent rester en retrait.' : 'Pas d\'effet direct sur les règles, mais la mairie y sera attentive.', 'PLU, prescription L151-19');
+  for (const q of (S.patrimoine || []).filter(q => q.genre !== 'paysager').filter((q, i) => i === 0 || q.dist <= 60).slice(0, 3)) obs(`${q.nom || q.libelle} est à ${q.dist} m (élément bâti protégé par le PLU).`, q.dist <= 30 ? 'Le projet sera vu avec lui depuis la rue : hauteur et gabarit doivent rester en retrait.' : 'Pas d\'effet direct sur les règles, mais la mairie y sera attentive.', 'PLU, prescription L151-19');
   if (S.cimetieres?.[0]) obs(`Un cimetière est à ${S.cimetieres[0].dist} m.`, r.reculCimetiere ? `Recul de ${fmt(r.reculCimetiere)} m à respecter de ce côté.` : 'Vues et ouvertures à soigner de ce côté.', r.reculCimetiereSource || 'BD TOPO (IGN)');
   if (ex?.sdp >= 40) obs(`Il y a déjà ${fmt(ex.sdp)} m² de plancher environ (${ex.niveauxMax} niveaux${ex.logements ? `, ${ex.logements} logements` : ''}).`, reco && ex.sdp > reco.sdp ? 'Les règles actuelles permettraient de reconstruire moins que l\'existant : démolir ferait perdre de la surface.' : 'Le neuf permet plus que l\'existant, mais il faudra libérer le terrain.', 'BD TOPO (IGN)');
   if (S.eau?.[0]?.dist <= 100) obs(`${S.eau[0].nom || 'Un cours d\'eau'} passe à ${S.eau[0].dist} m.`, 'Sol potentiellement humide, risque de remontée : éviter les sous-sols, garder le bas du terrain en pleine terre.', 'BD TOPO, hydrographie');

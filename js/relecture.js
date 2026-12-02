@@ -1,6 +1,6 @@
 // Agent relecteur : croise les résultats pour repérer les incohérences.
 // Sans clé : contrôles codés en dur + recherche dans les annexes PDF. Avec clé : Claude relit tout le dossier.
-import { askClaude, pdfPages } from './rules.js?v=1796236319';
+import { askClaude, pdfPages } from './rules.js?v=1796239169';
 
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
 const defaut = src => !src || /défaut/i.test(src);
@@ -141,11 +141,13 @@ export async function lireOAP(S) {
   const nombre = x => parseFloat(String(x).replace(/\s/g, '').replace(',', '.'));
   const mLog = /(\d{1,4})\s*(?:nouveaux\s+)?(?:logements|habitations|maisons|lots)\b(?!\s*(?:\/|par|à l.)\s*(?:ha|hectare))/i.exec(txt);
   const mDens = /(\d{1,3}(?:[.,]\d)?)\s*(?:logements|lgts?|log\.?|logts)\s*(?:\/|par|à l.)\s*(?:ha|hectare)/i.exec(txt);
+  const mInd = /(\d{1,3})\s*%\s*(?:de\s+)?(?:logements?\s+)?individuels?/i.exec(txt), mCol = /(\d{1,3})\s*%\s*(?:de\s+)?(?:logements?\s+)?collectifs?/i.exec(txt);
+  const typologie = mInd && +mInd[1] >= 90 ? 'individuel' : mCol && +mCol[1] >= 90 ? 'collectif' : (mInd || mCol || /individuels?\s+group|interm[ée]diaire/i.test(txt)) ? 'mixte' : /logements?\s+individuels?|maisons?\s+individuelles?/i.test(txt) ? 'individuel' : null;
   const mSurf = /(\d{1,3}(?:[\s.]\d{3})+|\d{3,6})\s*m[²2]/i.exec(txt) || /(\d+(?:[.,]\d+)?)\s*(?:ha|hectares?)\b/i.exec(txt);
   const ctx = m => m ? txt.slice(Math.max(0, m.index - 140), m.index + 180) : null;
   return {
     ...out, lu: true, pages: pages.length, trouve: true, page: k0 + 1,
-    logements: mLog ? +mLog[1] : null, densite: mDens ? nombre(mDens[1]) : null,
+    logements: mLog ? +mLog[1] : null, densite: mDens ? nombre(mDens[1]) : null, typologie,
     surfaceTexte: mSurf ? mSurf[0] : null,
     extrait: ctx(mLog) || ctx(mDens) || txt.slice(0, 320),
   };

@@ -329,7 +329,10 @@ export async function patrimoineProche(parcel) {
   return pat.map(f => {
     let d = Infinity; for (const c of turf.coordAll(f)) for (const r of rings) d = Math.min(d, turf.pointToLineDistance(c, r, { units: 'meters' }));
     const z = (zai.features || []).find(x => { try { return x.properties.toponyme && turf.booleanIntersects(x, f); } catch { return false; } });
-    return { f, libelle: f.properties.libelle, nom: z?.properties.toponyme || null, nature: z?.properties.nature || null, dist: Math.round(d) };
+    // la prescription 07 couvre le bâti (L.151-19) comme les jardins, arbres et haies (L.151-23) : on lit le libellé
+    const lib = `${f.properties.libelle || ''} ${f.properties.txt || ''}`;
+    const genre = /jardin|parc\b|arbre|haie|paysag|espace vert|boisement|v[ée]g[ée]tal|[ée]colog|mare|L\.?\s?151-23/i.test(lib) ? 'paysager' : /b[âa]ti|b[âa]timent|maison|[ée]difice|fa[çc]ade|mur\b|L\.?\s?151-19/i.test(lib) ? 'bâti' : 'indéterminé';
+    return { f, libelle: f.properties.libelle, nom: z?.properties.toponyme || null, nature: z?.properties.nature || null, genre, dist: Math.round(d) };
   }).sort((a, b) => a.dist - b.dist);
 }
 
@@ -418,6 +421,30 @@ export async function reliefGrid(parcel, n = 12) {
   }
   const j = await getJSON(`https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?lon=${xs.join('|')}&lat=${ys.join('|')}&resource=ign_rge_alti_wld&zonly=true`);
   return pts.map((p, k) => ({ lon: p[0], lat: p[1], z: j.elevations[k] })).filter(p => p.z > -1000);
+}
+
+// ---------- Hauteur du terrain au-dessus de la rivière la plus proche ----------
+// Un atlas des zones inondables est donné par commune : on vérifie à la parcelle en comparant
+// le point le plus bas du terrain à l'altitude du cours d'eau permanent le plus proche (2 km).
+export async function hauteurSurEau(parcel, zMinTerrain) {
+  if (!(zMinTerrain > -1000)) return null;
+  const c = turf.centroid(parcel).geometry.coordinates, d = 2000 / 111000, dl = d / Math.cos(c[1] * Math.PI / 180);
+  const fc = await getJSON(`https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:troncon_hydrographique&OUTPUTFORMAT=application/json&COUNT=1000&SRSNAME=EPSG:4326&BBOX=${c[0] - dl},${c[1] - d},${c[0] + dl},${c[1] + d},urn:ogc:def:crs:OGC:1.3:CRS84`);
+  const fs = (fc.features || []).filter(f => f.geometry && f.properties.fictif !== true && f.properties.persistance === 'Permanent');
+  let best = null;
+  for (const f of fs) {
+    const lignes = f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [f.geometry.coordinates];
+    for (const l of lignes) {
+      if (l.length < 2) continue;
+      const np = turf.nearestPointOnLine(turf.lineString(l.map(x => x.slice(0, 2))), c, { units: 'meters' });
+      if (!best || np.properties.dist < best.dist) best = { dist: np.properties.dist, pt: np.geometry.coordinates, nom: f.properties.cpx_toponyme_de_cours_d_eau || 'cours d\'eau sans nom' };
+    }
+  }
+  if (!best) return { aucun: true, rayon: 2000 };
+  const j = await getJSON(`https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?lon=${best.pt[0].toFixed(7)}&lat=${best.pt[1].toFixed(7)}&resource=ign_rge_alti_wld&zonly=true`);
+  const zEau = j.elevations?.[0];
+  if (!(zEau > -1000)) return null;
+  return { nom: best.nom, dist: Math.round(best.dist), zEau, zMin: zMinTerrain, ecart: zMinTerrain - zEau, source: 'BD TOPO et RGE ALTI (IGN)' };
 }
 
 // ---------- Prix (DVF) ----------

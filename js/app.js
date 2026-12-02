@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796236319';
-import * as Geo from './geo.js?v=1796236319';
-import * as R from './rules.js?v=1796236319';
-import * as A from './analysis.js?v=1796236319';
-import * as RL from './relecture.js?v=1796236319';
-import { reportHTML, tableauBilans } from './report.js?v=1796236319';
-import * as PA from './parti.js?v=1796236319';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796236319';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796236319';
+import * as D from './data.js?v=1796239169';
+import * as Geo from './geo.js?v=1796239169';
+import * as R from './rules.js?v=1796239169';
+import * as A from './analysis.js?v=1796239169';
+import * as RL from './relecture.js?v=1796239169';
+import { reportHTML, tableauBilans } from './report.js?v=1796239169';
+import * as PA from './parti.js?v=1796239169';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796239169';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796239169';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -263,6 +263,8 @@ async function run(parcel, label, membres, opts = {}) {
   S.errors = [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr].map((r, i) => r.status === 'rejected' ? `${['Urbanisme', 'Voisins', 'Risques', "Cours d'eau", 'Relief', 'Prix DVF', 'Bâti existant', 'Cimetières', 'Patrimoine voisin'][i]} : ${r.reason?.message}` : null).filter(Boolean);
   S.eau = (v(eau) || []).map(f => ({ f, nom: f.properties.cpx_toponyme_de_cours_d_eau || 'cours d\'eau sans nom', permanent: f.properties.persistance === 'Permanent', dist: Geo.distanceTo(parcel, f) })).filter(e => e.dist != null && e.dist <= 300);
   S.ter = Geo.terrain(v(grid), parcel);
+  { const zs = (v(grid) || []).map(q => q.z).filter(z => z > -1000); // risque d'inondation : hauteur du terrain au-dessus de la rivière
+    if (zs.length && (S.risques.azi || []).length) D.hauteurSurEau(parcel, Math.min(...zs)).then(h => { if (id === runId && h) { S.surEau = h; recompute(); } }, () => {}); }
   try { S.ruiss = Geo.ruissellement(v(large), parcel); } catch (e) { S.ruiss = null; }
   S.etudes = v(etu) || [];
   S.densite = v(dens); S.nature = v(nat);
@@ -304,7 +306,8 @@ function lancerTrous(id) {
     .then(res => {
       if (S !== s0 || id !== runId) return;
       S.trous = res.map(r => ({ ...r, etat: r.erreur ? 'erreur' : 'ok' }));
-      const nr = reglesDuWeb(S.rules, S.trous.find(t => t.cle === 'regles'));
+      // Le règlement officiel a été lu pour cette zone : une valeur qu'il ne donne pas n'est pas « inconnue », et le web (pages anciennes) ne la remplace pas
+      const nr = S.zp ? null : reglesDuWeb(S.rules, S.trous.find(t => t.cle === 'regles'));
       if (nr) { S.rules = nr; S.synthAI = null; recompute(); } else render();
     });
 }
@@ -365,7 +368,7 @@ function recompute() {
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
+  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   const parDefaut = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2;
   // un bilan par scénario : individuel groupé en maisons, le reste en collectif
@@ -578,7 +581,7 @@ function journaliser(s) {
 function dossier() {
   const s = S.picks[S.selIdx];
   return {
-    parcelle: { ref: D.refTexte(S.parcel.properties), nb_parcelles: S.membres?.length || 1, commune: S.parcel.properties.nom_com, surface_m2: Math.round(S.parcelArea), adresse: S.label },
+    parcelle: { ref: D.refTexte(S.parcel.properties), nb_parcelles: S.membres?.length || 1, commune: S.parcel.properties.nom_com, surface_m2: Math.round(S.parcelArea), contenance_cadastrale_m2: S.parcel.properties.contenance || null, adresse: S.label },
     plu: { document: S.gpu.details?.title || S.gpu.docs[0]?.du_type, zone: S.zone?.properties?.libelle, description: S.zone?.properties?.libelong, rnu: S.gpu.rnu },
     regles: S.rules,
     contraintes: S.constats,
@@ -641,7 +644,7 @@ function vSynthese() {
     ${(() => {
       const nomZ = `${/^zone/i.test(z?.libelle || '') ? '' : 'Zone '}${z?.libelle || ''}`;
       const psmv = S.constats.some(c => c.psmv), occ = S.constats.some(c => c.occupe), defRegles = S.constats.some(c => c.fiabilite && c.gravite !== 'info');
-      if (S.bloque) return `<div class="huge">${esc(nomZ)} : ${z.typezone === 'AUs' ? 'urbanisable plus tard' : 'non constructible'}</div><div class="hint" style="margin-top:2px">${z.cc ? 'Secteur non constructible de la carte communale' : `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'}`} : construction neuve en principe interdite${z.typezone === 'AUs' ? " tant que le PLU n'a pas ouvert la zone" : ''}.${z.partParcelle && z.partParcelle < 0.98 ? ` Cette zone couvre ${fmt(100 * z.partParcelle)} % du terrain (${fmt(z.aireParcelle)} m²).` : ''}${S.oap?.logements ? ` L'OAP prévoit ${S.oap.logements} logements${S.oap.densite ? ` (${fmt(S.oap.densite, 1)} logements/ha)` : ''}.` : ''}${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}</div>`;
+      if (S.bloque) return `<div class="huge">${esc(nomZ)} : ${z.typezone === 'AUs' ? 'urbanisable plus tard' : 'non constructible'}</div><div class="hint" style="margin-top:2px">${z.cc ? 'Secteur non constructible de la carte communale' : `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'}`} : construction neuve en principe interdite${z.typezone === 'AUs' ? " tant que le PLU n'a pas ouvert la zone" : ''}.${z.partParcelle && z.partParcelle < 0.98 ? ` Cette zone couvre ${fmt(100 * z.partParcelle)} % du terrain (${fmt(z.aireParcelle)} m²).` : ''}${S.oap?.logements ? ` Si la zone s'ouvre, l'OAP fixe le programme : environ ${S.oap.logements} logements${S.oap.typologie === 'individuel' ? ' individuels' : S.oap.typologie === 'collectif' ? ' collectifs' : ''}.` : z.typezone === 'AUs' ? ' Les règles de gabarit seront écrites à l\'ouverture de la zone : aucun volume ne peut être calculé aujourd\'hui.' : s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}${S.oap?.densite && S.oap?.logements ? ` Densité de l'OAP : ${fmt(S.oap.densite, 1)} logements/ha.` : ''}</div>`;
       const bloq = S.constats.find(c => c.gravite === 'bloquant');
       if (bloq) return `<div class="huge">Bloqué : ${esc(bloq.titre.toLowerCase())}</div><div class="hint" style="margin-top:2px">${s ? `Calcul théorique si ce point était levé : ${fmt(s.sdp)} m².` : ''}</div>`;
       if (psmv && S.existant?.sdp) return `<div class="huge">Réhabilitation : ≈ ${fmt(S.existant.sdp)} m²</div><div class="hint" style="margin-top:2px">Immeuble existant en secteur sauvegardé : on part de l'existant (restauration, surélévation si le PSMV l'autorise).${s ? ` Le neuf (${fmt(s.sdp)} m²) n'est qu'un calcul théorique.` : ''}</div>`;
@@ -651,7 +654,7 @@ function vSynthese() {
       return `<div class="huge">${defRegles ? '≈ ' : ''}${fmt(s.sdp)} m²</div><div class="hint" style="margin-top:2px">de surface de plancher possible, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s)${defRegles ? ', sur des règles non lues : ordre de grandeur' : ''}${occ ? `. Terrain occupé (${S.existant?.logements ? S.existant.logements + ' logements' : fmt(S.existant?.sdp) + ' m² existants'}) : la maîtrise du foncier passe avant.` : ''}</div>`;
     })()}
     <p style="margin:10px 0 0"><span class="verdict ${vClass(syn.verdict)}">${esc(syn.verdict)}</span> ${ai}</p>
-    <dl class="kv" style="margin-top:10px"><dt>Terrain</dt><dd>${fmt(S.parcelArea)} m²</dd>
+    <dl class="kv" style="margin-top:10px"><dt>Terrain</dt><dd>${(c => c && Math.abs(c - S.parcelArea) > 0.005 * c ? `${fmt(c)} m² au cadastre <span class="hint">(${fmt(S.parcelArea)} m² mesurés sur le plan, base des calculs)</span>` : `${fmt(S.parcelArea)} m²`)(S.parcel.properties.contenance)}</dd>
     <dt>Déjà construit</dt><dd>${S.existant?.emprise ? `${fmt(S.existant.emprise)} m² au sol, ${S.existant.niveauxMax} niveau(x), environ ${fmt(S.existant.sdp)} m² de plancher${S.existant.logements ? `, ${S.existant.logements} logement(s)` : ''}` : S.existant ? 'terrain nu (BD TOPO)' : 'inconnu'}</dd>
     <dt>Zone</dt><dd>${z ? `${esc(z.libelle)} (${esc(S.gpu.docs[0]?.du_type || '')})` : S.gpu.rnu ? 'RNU' : '—'}</dd>
     ${s ? `<dt>Emprise au sol</dt><dd>${fmt(s.emprise)} m² (${fmt(100 * s.emprise / S.parcelArea)} %)</dd>` : ''}

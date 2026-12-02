@@ -1,10 +1,10 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796236319';
-import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796236319';
-import { lectureBilans } from './analysis.js?v=1796236319';
-import { axeTexte } from './parti.js?v=1796236319';
+import { SOURCES, refTexte } from './data.js?v=1796239169';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796239169';
+import { lectureBilans } from './analysis.js?v=1796239169';
+import { axeTexte } from './parti.js?v=1796239169';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -47,7 +47,7 @@ export function noteHTML(S, level, h) {
   const de = (doms, max, filtre = c => c.gravite !== 'info') => tri(S.constats.filter(c => doms.includes(c.domaine) && filtre(c))).filter(c => !pris.has(c) && pris.add(c)).slice(0, max);
   const titres = l => l.map(c => `${c.gravite === 'bloquant' ? '<b class="nt-r">' : c.gravite === 'majeur' ? '<b class="nt-o">' : '<b>'}${esc(c.titre)}</b>`).join(' ; ');
   // 1. Urbanisme et gabarit
-  const regle = rnu ? `hauteur ${fmt(R.hauteur, 1)} m à justifier par les voisins (R111-28), ${R.reculLimites ? `${fmt(R.reculLimites, 1)} m des limites (R111-17)` : 'implantation possible sur les limites (R111-17)'}, H ≤ L sur rue (R111-16)`
+  const regle = z?.typezone === 'AUs' ? 'aucun tant que la zone est fermée (les règles seront écrites à son ouverture)' : rnu ? `hauteur ${fmt(R.hauteur, 1)} m à justifier par les voisins (R111-28), ${R.reculLimites ? `${fmt(R.reculLimites, 1)} m des limites (R111-17)` : 'implantation possible sur les limites (R111-17)'}, H ≤ L sur rue (R111-16)`
     : `hauteur ${fmt(R.hauteur, 1)} m, emprise ${R.ces ? R.ces + ' %' : 'non limitée'}, recul rue ${fmt(R.reculVoie, 1)} m, limites ${fmt(R.reculLimites, 1)} m`;
   const urb = de(['Règlement', 'Implantation'], 2, c => c.gravite !== 'info' && !/^(Règle nationale|Commune au RNU|Carte communale : secteur constructible)/.test(c.titre));
   const l1 = `${esc(doc)}${z?.libelle && !S.gpu?.rnu ? `, ${S.gpu?.cc ? 'secteur' : 'zone'} ${esc(z.libelle)}` : ''}. Gabarit retenu : ${esc(regle)}.${urb.length ? ' ' + titres(urb) + '.' : ''}`;

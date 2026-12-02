@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796236319';
+import { askClaude } from './rules.js?v=1796239169';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -123,7 +123,7 @@ export function analyse(ctx) {
   }
   const oap = gpu.prescriptions.filter(p => /OAP|orientation/i.test(`${p.properties.libelle} ${p.properties.txt}`));
   const O = ctx.oap;
-  if (O?.trouve && (O.logements || O.densite)) add('Règlement', 'majeur', `${O.nom || 'OAP'} : ${O.logements ? `${O.logements} logements attendus` : `densité de ${fmt(O.densite, 1)} logements/ha`}`,
+  if (O?.trouve && (O.logements || O.densite)) add('Règlement', 'majeur', `${O.nom || 'OAP'} : ${O.logements ? `${O.logements} logements${O.typologie === 'individuel' ? ' individuels' : O.typologie === 'collectif' ? ' collectifs' : ''} attendus` : `densité de ${fmt(O.densite, 1)} logements/ha`}`,
     `L'orientation d'aménagement fixe le programme${O.logements ? ` : ${O.logements} logements` : ''}${O.densite ? `, ${fmt(O.densite, 1)} logements/ha` : ''}${O.surfaceTexte ? `, surface citée ${O.surfaceTexte}` : ''}. Son périmètre fait ${fmt(O.aireTotale)} m², dont ${fmt(O.aireSurTerrain)} m² sur ce terrain (${fmt(100 * O.partDeLOAP)} % de l'OAP, ${fmt(100 * O.partDuTerrain)} % du terrain). Extrait p. ${O.page} : « ${O.extrait.trim().slice(0, 260)}… »`,
     `PLU, pièce OAP p. ${O.page} + périmètre du Géoportail`, "Le projet doit être compatible avec ce programme : il prime sur le remplissage géométrique. Vérifier dans l'OAP les accès, les franges et la gestion de l'eau imposés.");
   else if (oap.length) add('Règlement', 'mineur', O?.nom ? `Périmètre d'OAP (${O.nom}${O.aireSurTerrain ? `, ${fmt(100 * O.partDuTerrain)} % du terrain` : ''})` : "Périmètre d'OAP", "Le projet doit être compatible avec les orientations d'aménagement du secteur (accès, densité, espaces verts).", 'PLU, OAP', "Lire l'OAP : elle impose souvent l'implantation ou les accès.");
@@ -159,9 +159,9 @@ export function analyse(ctx) {
   for (const x of (ctx.patrimoine || []).filter(x => x.dist <= 150).slice(0, 3)) {
     const nom = x.nom ? `${x.nom}` : (x.libelle || 'élément protégé');
     add('Voisinage', x.dist <= 30 ? 'mineur' : 'info', `${nom} à ${x.dist} m : ${(x.libelle || 'patrimoine protégé').toLowerCase()} du PLU`,
-      `Le PLU protège ce bâtiment (article L.151-19). La protection porte sur lui seul : elle n'impose ni périmètre, ni recul, ni hauteur aux terrains voisins, contrairement à un monument historique. Elle pèse seulement sur l'insertion : la règle d'aspect extérieur permet de refuser un projet qui nuirait au caractère des lieux ou à une perspective sur ce bâtiment.`,
-      'PLU, prescription 07 (élément bâti remarquable) + BD TOPO',
-      x.dist <= 60 ? "Soigner la façade et les vues vers ce bâtiment dans le volet paysager du permis (photos d'insertion)." : '');
+      x.genre === 'paysager' ? `Le PLU protège ici un élément de paysage ou de nature (jardin, arbres, haie : article L.151-23). La protection porte sur cet élément seul et n'impose rien aux terrains voisins.` : `Le PLU protège ${x.genre === 'bâti' ? 'ce bâtiment (article L.151-19)' : 'cet élément (article L.151-19 ou L.151-23 selon le plan de zonage)'}. La protection porte sur lui seul : elle n'impose ni périmètre, ni recul, ni hauteur aux terrains voisins, contrairement à un monument historique. Elle pèse seulement sur l'insertion : la règle d'aspect extérieur permet de refuser un projet qui nuirait au caractère des lieux ou à une perspective sur ce bâtiment.`,
+      `PLU, prescription 07 (élément ${x.genre === 'paysager' ? 'de paysage' : x.genre === 'bâti' ? 'bâti' : 'bâti ou paysager'} protégé) + BD TOPO`,
+      x.dist <= 60 && x.genre !== 'paysager' ? "Soigner la façade et les vues vers ce bâtiment dans le volet paysager du permis (photos d'insertion)." : '');
   }
 
   // Historique des autorisations
@@ -211,8 +211,11 @@ export function analyse(ctx) {
   if (c && c.dist <= 50) add('Eau', c.dist <= rules.reculCoursEau ? 'majeur' : 'mineur', `Cours d'eau à ${c.dist} m : ${c.nom}`,
     `Le règlement retenu impose ${rules.reculCoursEau} m de recul aux berges. ${c.permanent ? 'Écoulement permanent.' : 'Écoulement intermittent : il peut être sec une partie de l\'année et déborder en orage.'}`,
     'BD TOPO, tronçons hydrographiques', "Garder une bande libre le long du cours d'eau et éviter les sous-sols de ce côté.");
-  const inondAdresse = (risques.adresse || []).some(x => /inond/i.test(x.libelle) && /existant|concern|fort|moyen/i.test(x.adresse || ''));
-  if ((risques.azi || []).length) add('Eau', inondAdresse ? 'majeur' : 'mineur', `${inondAdresse ? 'Zone inondable connue' : 'Atlas des zones inondables sur la commune'} : ${risques.azi.map(a => a.nom).join(', ')}`, inondAdresse ? "L'atlas des zones inondables et le rapport à l'adresse concordent : plancher bas surélevé et pas de sous-sol habitable à prévoir." : `Un atlas des zones inondables couvre une partie de la commune, mais le rapport Géorisques ne place pas cette adresse en zone inondable${c && c.dist <= 50 ? ` ; un cours d'eau passe à ${c.dist} m` : ''}.`, 'Géorisques, atlas des zones inondables', "Situer précisément la parcelle sur la carte de l'aléa et caler le rez-de-chaussée au-dessus des plus hautes eaux.");
+  const se = ctx.surEau; // terrain nettement au-dessus de la rivière la plus proche : l'atlas communal ne le concerne pas
+  const auDessus = se && (se.aucun || se.ecart >= 8);
+  const inondAdresse = !auDessus && (risques.adresse || []).some(x => /inond/i.test(x.libelle) && /existant|concern|fort|moyen/i.test(x.adresse || ''));
+  if ((risques.azi || []).length && auDessus) add('Eau', 'info', `Atlas des zones inondables sur la commune, terrain hors de portée`, se.aucun ? `Un atlas des zones inondables couvre une partie de la commune (${risques.azi.map(a => a.nom).join(', ')}), mais aucun cours d'eau permanent ne coule à moins de 2 km du terrain.` : `Un atlas des zones inondables couvre une partie de la commune (${risques.azi.map(a => a.nom).join(', ')}). Le point le plus bas du terrain est à ${fmt(se.zMin, 0)} m d'altitude, ${fmt(se.ecart, 0)} m au-dessus du cours d'eau permanent le plus proche (${se.nom}, à ${fmt(se.dist)} m, ${fmt(se.zEau, 0)} m) : le débordement ne l'atteint pas. Le ruissellement est un autre sujet.`, se.source || 'BD TOPO et RGE ALTI (IGN), Géorisques', '');
+  else if ((risques.azi || []).length) add('Eau', inondAdresse ? 'majeur' : 'mineur', `${inondAdresse ? 'Zone inondable connue' : 'Atlas des zones inondables sur la commune'} : ${risques.azi.map(a => a.nom).join(', ')}`, inondAdresse ? "L'atlas des zones inondables et le rapport à l'adresse concordent : plancher bas surélevé et pas de sous-sol habitable à prévoir." : `Un atlas des zones inondables couvre une partie de la commune, mais le rapport Géorisques ne place pas cette adresse en zone inondable${c && c.dist <= 50 ? ` ; un cours d'eau passe à ${c.dist} m` : ''}.`, 'Géorisques, atlas des zones inondables', "Situer précisément la parcelle sur la carte de l'aléa et caler le rez-de-chaussée au-dessus des plus hautes eaux.");
 
   // --- Agent relief ---
   if (ter) {
@@ -230,7 +233,7 @@ export function analyse(ctx) {
     const boueSeule = cn.every(x => /boue/i.test(x.risque) && !/inondation/i.test(x.risque));
     const recents = cn.filter(x => +x.debut.slice(-4) >= new Date().getFullYear() - 15).length;
     const quoi = mer ? 'submersion marine ou inondation' : boueSeule ? 'coulées de boue' : 'inondation ou coulée de boue';
-    const signeIci = ru?.traverse || ru?.axeProche || inondAdresse || (risques.azi || []).length > 0;
+    const signeIci = ru?.traverse || ru?.axeProche || inondAdresse || ((risques.azi || []).length > 0 && !auDessus);
     add('Eau', (recents >= 2 || cn.length >= 3) && signeIci ? 'majeur' : 'mineur', `${cn.length} arrêté(s) de catastrophe naturelle (${quoi}) sur la commune`,
       `Événements reconnus : ${cn.slice(0, 4).map(x => x.debut).join(', ')}${cn.length > 4 ? ' et avant' : ''}${recents ? `, dont ${recents} dans les 15 dernières années` : ''}. Ils concernent la commune, pas forcément ce terrain : il faut les localiser.`,
       'Géorisques, arrêtés CatNat (GASPAR)', mer ? "Demander la cote de référence marine (PPR littoral ou porter à connaissance) et caler le plancher habitable au-dessus." : boueSeule ? "Demander en mairie l'emprise des coulées passées, protéger le côté amont et caler les seuils au-dessus du terrain naturel." : "Demander en mairie les rues touchées lors de ces événements ; si le terrain l'a été, plancher bas surélevé et pas de sous-sol.");
@@ -472,6 +475,11 @@ export function localSynthese(constats, best, bil, ex) {
   const phr = [];
   if (bloq.length) phr.push(`Point bloquant : ${bloq[0].titre.toLowerCase()}.`);
   if (best && !bloq.length) phr.push(`On peut viser environ ${fmt(best.sdp)} m² de surface de plancher sur ${best.niveaux} niveaux.`);
+  else if (bloq.length && bloq.every(c => /^Zone à urbaniser fermée/.test(c.titre))) {
+    // zone fermée : pas de règles de gabarit, le programme vient de l'OAP s'il y en a une
+    const oap = constats.find(c => /logements(?: individuels| collectifs)? attendus/.test(c.titre));
+    phr.push(oap ? `Si la zone s'ouvre, le programme est fixé par l'OAP : ${oap.titre.replace(/^[^:]*:\s*/, '')}.` : "Les règles de gabarit seront écrites à l'ouverture de la zone : aucun volume ne peut être calculé aujourd'hui.");
+  }
   else if (best) phr.push(`Si ce point était levé, la géométrie permettrait environ ${fmt(best.sdp)} m² de surface de plancher.`);
   if (maj.length) phr.push(`${maj.length} point(s) majeur(s) à traiter, dont : ${maj.slice(0, 2).map(m => m.titre.toLowerCase()).join(' ; ')}.`);
   if (ex?.emprise > 0) phr.push(`Le terrain porte déjà environ ${fmt(ex.sdp)} m² de plancher${ex.logements ? ` (${ex.logements} logements)` : ''}.`);

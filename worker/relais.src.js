@@ -240,9 +240,12 @@ export default {
       const stop = idle?.type === 'session.status_idle' ? idle.stop_reason?.type : idle?.type === 'session.status_terminated' ? 'terminated' : null;
       const fini = stop === 'end_turn' || stop === 'budget_reached' || stop === 'terminated';
       const resultat = fini ? extraireJSON(messages[messages.length - 1]) : null;
-      const cout = usage?.list_cost ? +usage.list_cost.amount / 100 : null;
+      let cout = usage?.list_cost ? +usage.list_cost.amount / 100 : null;
+      // Le coût fait foi sur l'objet session (l'événement session.usage peut manquer dans la liste)
+      if (fini && cout == null) { try { const so = await claude(env, `/v1/sessions/${session}`); if (so.usage?.list_cost) cout = +so.usage.list_cost.amount / 100; } catch {} }
       if (fini) {
         const log = JSON.parse(await env.LOGS.get(cle) || '{}');
+        if (log.statut !== 'en cours' && log.cout_usd == null && cout != null) { log.cout_usd = cout; await env.LOGS.put(cle, JSON.stringify(log)); }
         if (log.statut === 'en cours') {
           Object.assign(log, { statut: resultat ? 'terminé' : stop === 'budget_reached' ? 'plafond atteint' : 'sans résultat', fin: new Date().toISOString(), cout_usd: cout, resultat, etapes: etapes.length, recherches: etapes.filter(e => /web/.test(e.outil)).map(e => e.quoi) });
           await env.LOGS.put(cle, JSON.stringify(log));
