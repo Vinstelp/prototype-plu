@@ -1,6 +1,6 @@
 // Planche de synthèse d'une page (paysage) : plan des contraintes, enveloppe 3D, scénarios, vigilance.
 // Tout est dessiné en SVG à partir des géométries, pour s'imprimer net sans dépendre de la carte.
-import { localFrame } from './geo.js?v=1796196641';
+import { localFrame } from './geo.js?v=1796196903';
 
 const C = { bleu: '#0e4c6e', ciel: '#9fd3ef', vert: '#7cbf7a', orange: '#e0752d', gris: '#8d939b', grisC: '#c9cdd2', eau: '#1f6fd1', rouge: '#c8371e' };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -22,7 +22,7 @@ export function plan(S, W, H, opts = {}) {
   const geomPath = g => path([...rings(g), ...holes(g)].map(r => r.map(toXY)));
   const visible = f => turf.coordAll(f).some(c => { const [x, y] = P(toXY(c)); return x > -50 && x < W + 50 && y > -50 && y < H + 50; });
   let svg = `<defs><pattern id="hach" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="${C.ciel}" stroke-width="2.2"/></pattern>
-    <marker id="fl" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${C.orange}"/></marker>
+    <marker id="fl" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${C.eau}"/></marker>
     <marker id="fb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${C.bleu}"/></marker></defs>
     <rect width="${W}" height="${H}" fill="#f6f7f4"/>`;
   // rues : bande grise le long des côtés sur rue
@@ -45,7 +45,7 @@ export function plan(S, W, H, opts = {}) {
     for (const o of [-0.25, 0, 0.25]) {
       const ox = cx - dy * o * span, oy = cy + dx * o * span;
       const p1 = P([ox - dx * L, oy - dy * L]), p2 = P([ox + dx * L * 0.4, oy + dy * L * 0.4]);
-      svg += `<line x1="${p1[0]}" y1="${p1[1]}" x2="${p2[0]}" y2="${p2[1]}" stroke="${C.orange}" stroke-width="3" marker-end="url(#fl)" opacity=".9"/>`;
+      svg += `<line x1="${p1[0]}" y1="${p1[1]}" x2="${p2[0]}" y2="${p2[1]}" stroke="${C.eau}" stroke-width="3" marker-end="url(#fl)" opacity=".9"/>`;
     }
   }
   // accès : flèche depuis le plus long côté sur rue
@@ -69,8 +69,8 @@ export function plan(S, W, H, opts = {}) {
     const a = S.ter.sensEau * Math.PI / 180, q = P([cx + Math.sin(a) * span * 0.42, cy + Math.cos(a) * span * 0.42]);
     svg += `<g transform="translate(${Math.max(4, Math.min(W - 124, q[0] - 60))},${Math.max(4, Math.min(H - 26, q[1] - 11))})"><rect width="120" height="22" fill="#eef6ea" stroke="${C.vert}"/><text x="60" y="15" text-anchor="middle" font-size="10" font-weight="700" fill="#2e6a48">Jardins, pleine terre</text></g>`;
   }
-  if (opts.soleil) svg += `<g transform="translate(${W / 2},${H - 14})"><circle r="7" fill="#f4c542"/>${[...Array(8)].map((_, i) => { const t = i * Math.PI / 4; return `<line x1="${Math.cos(t) * 9}" y1="${Math.sin(t) * 9}" x2="${Math.cos(t) * 12}" y2="${Math.sin(t) * 12}" stroke="#d9a300" stroke-width="1.5"/>`; }).join('')}<text x="16" y="4" font-size="9.5" fill="#8a6500">Sud, soleil</text></g>`;
-  if (S.ter && S.ter.pente >= 1.5) svg += `<g transform="translate(${W - 150},8)"><rect width="142" height="34" fill="#fff" stroke="${C.orange}"/><text x="71" y="15" text-anchor="middle" font-size="10.5" font-weight="700" fill="${C.orange}">Ruissellement vers ${esc(S.ter.sensEauTexte)}</text><text x="71" y="28" text-anchor="middle" font-size="9.5" fill="${C.orange}">pente ${fmt(S.ter.pente, 1)} %, ${fmt(S.ter.denivele, 1)} m</text></g>`;
+  if (opts.soleil) svg += `<g transform="translate(18,${H - 34})"><circle r="7" fill="#f4c542"/>${[...Array(8)].map((_, i) => { const t = i * Math.PI / 4; return `<line x1="${Math.cos(t) * 9}" y1="${Math.sin(t) * 9}" x2="${Math.cos(t) * 12}" y2="${Math.sin(t) * 12}" stroke="#d9a300" stroke-width="1.5"/>`; }).join('')}<text x="16" y="4" font-size="9.5" fill="#8a6500">Sud, soleil</text></g>`;
+  if (S.ter && S.ter.pente >= 1.5) svg += `<g transform="translate(${W - 150},8)"><rect width="142" height="34" fill="#fff" stroke="${C.eau}"/><text x="71" y="15" text-anchor="middle" font-size="10.5" font-weight="700" fill="${C.eau}">Ruissellement vers ${esc(S.ter.sensEauTexte)}</text><text x="71" y="28" text-anchor="middle" font-size="9.5" fill="${C.eau}">pente ${fmt(S.ter.pente, 1)} %, ${fmt(S.ter.denivele, 1)} m</text></g>`;
   // nord et échelle
   const sc = [10, 20, 50, 100].find(v => v * k > 50) || 100;
   svg += `<g transform="translate(${W - 22},${H - 58})"><path d="M0,-14L6,6L0,2L-6,6Z" fill="#222"/><text y="18" text-anchor="middle" font-size="10" font-weight="700">N</text></g>
@@ -169,7 +169,7 @@ export function plancheHTML(S) {
         <li>${permis ? `${esc(permis.type || '')} ${esc(permis.numero || '')} (${esc(permis.date || '')}, ${esc(permis.etat)})` : 'Aucun permis enregistré depuis 2013'}</li>
       </ul></div>
       ${plan(S, 520, 300, { blocs: S.picks[ri]?.blocs })}
-      <div class="pl-leg"><span><i style="border:2px dashed ${C.bleu}"></i>Limite de parcelle (cadastre)</span><span><i class="h"></i>Bandes de recul</span><span><i style="background:#d7eef9;border:1px solid ${C.bleu}"></i>Espace constructible</span><span><i style="background:${C.grisC}"></i>Bâti voisin</span><span><i style="background:${C.gris};opacity:.6"></i>Bâti existant</span><span><i style="background:${C.orange}"></i>Implantation proposée</span>${S.ter?.pente >= 1.5 ? `<span><i style="background:${C.orange}"></i>Ruissellement</span>` : ''}</div>
+      <div class="pl-leg"><span><i style="border:2px dashed ${C.bleu}"></i>Limite de parcelle (cadastre)</span><span><i class="h"></i>Bandes de recul</span><span><i style="background:#d7eef9;border:1px solid ${C.bleu}"></i>Espace constructible</span><span><i style="background:${C.grisC}"></i>Bâti voisin</span><span><i style="background:${C.gris};opacity:.6"></i>Bâti existant</span><span><i style="background:${C.orange}"></i>Implantation proposée</span>${S.ter?.pente >= 1.5 ? `<span><i style="background:${C.eau}"></i>Ruissellement</span>` : ''}</div>
     </section>
     <section class="pl-box"><h3>2. Enveloppe volumétrique 3D</h3>
       <div class="pl-ctx"><b>Principe</b> : la zone constructible est extrudée jusqu'à la hauteur maximale (volume bleu). Les volumes clairs sont un exemple d'implantation, pas un projet autorisé.</div>

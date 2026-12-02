@@ -1,8 +1,8 @@
 // Parti d'aménagement : à partir des contraintes croisées (eau, pente, soleil, rue, voisins, patrimoine),
 // on déduit comment implanter et orienter les logements, et pourquoi. Version par règles (sans clé),
 // puis version Claude (avec clé) qui reprend le même format.
-import { localFrame, azText } from './geo.js?v=1796196641';
-import { askClaude } from './rules.js?v=1796196641';
+import { localFrame, azText } from './geo.js?v=1796196903';
+import { askClaude } from './rules.js?v=1796196903';
 
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
@@ -24,7 +24,8 @@ function lecture(S) {
   const z = (c) => { if (!S.ter) return 0; const [x, y] = F.toXY(c); return S.ter.plane.a * x + S.ter.plane.b * y + S.ter.plane.c; };
   const rue = voies[0] ? { ...voies[0], az: az(voies[0].A, voies[0].B), dir: out(voies[0]) } : null;
   // côté rue le plus haut : entrée conseillée quand le terrain penche
-  const rueHaute = voies.length > 1 && S.ter ? [...voies].sort((a, b) => z(turf.midpoint(b.A, b.B).geometry.coordinates) - z(turf.midpoint(a.A, a.B).geometry.coordinates))[0] : rue;
+  const h = voies.length > 1 && S.ter ? [...voies].sort((a, b) => z(turf.midpoint(b.A, b.B).geometry.coordinates) - z(turf.midpoint(a.A, a.B).geometry.coordinates))[0] : null;
+  const rueHaute = h && h !== voies[0] ? { ...h, az: az(h.A, h.B), dir: out(h) } : rue;
   // voisins accolés à une limite séparative
   const mitoyens = [];
   for (const e of (S.edges || []).filter(e => e.type === 'limite' && e.longueur > 4)) {
@@ -78,7 +79,7 @@ export function partiLocal(S) {
   if (L.ombreSud) obs(`Un immeuble de ${fmt(L.ombreSud)} m se trouve au sud, à moins de 25 m.`, 'Le bas du terrain côté sud sera à l\'ombre l\'hiver : les pièces de vie gagnent à être en étage ou décalées vers le nord de la parcelle.', 'BD TOPO (IGN)');
   const pat = S.patrimoine?.[0], ac1 = S.gpu?.sup?.some(s => /^ac1/i.test(s.properties.suptype || ''));
   if (ac1) obs('La parcelle est dans les abords d\'un monument historique.', "L'Architecte des Bâtiments de France donnera son avis : volumes, toitures et matériaux doivent prolonger la rue existante.", 'Servitude AC1');
-  if (pat) obs(`${pat.nom || pat.libelle} est à ${pat.dist} m (élément remarquable du PLU).`, pat.dist <= 30 ? 'Le projet sera vu avec lui depuis la rue : hauteur et gabarit doivent rester en retrait.' : 'Pas d\'effet direct sur les règles, mais la mairie y sera attentive.', 'PLU, prescription L151-19');
+  for (const q of (S.patrimoine || []).filter((q, i) => i === 0 || q.dist <= 60).slice(0, 3)) obs(`${q.nom || q.libelle} est à ${q.dist} m (élément remarquable du PLU).`, q.dist <= 30 ? 'Le projet sera vu avec lui depuis la rue : hauteur et gabarit doivent rester en retrait.' : 'Pas d\'effet direct sur les règles, mais la mairie y sera attentive.', 'PLU, prescription L151-19');
   if (S.cimetieres?.[0]) obs(`Un cimetière est à ${S.cimetieres[0].dist} m.`, r.reculCimetiere ? `Recul de ${fmt(r.reculCimetiere)} m à respecter de ce côté.` : 'Vues et ouvertures à soigner de ce côté.', r.reculCimetiereSource || 'BD TOPO (IGN)');
   if (ex?.emprise > 0) obs(`Il y a déjà ${fmt(ex.sdp)} m² de plancher environ (${ex.niveauxMax} niveaux${ex.logements ? `, ${ex.logements} logements` : ''}).`, reco && ex.sdp > reco.sdp ? 'Les règles actuelles permettraient de reconstruire moins que l\'existant : démolir ferait perdre de la surface.' : 'Le neuf permet plus que l\'existant, mais il faudra libérer le terrain.', 'BD TOPO (IGN)');
   if (S.eau?.[0]?.dist <= 100) obs(`${S.eau[0].nom || 'Un cours d\'eau'} passe à ${S.eau[0].dist} m.`, 'Sol potentiellement humide, risque de remontée : éviter les sous-sols, garder le bas du terrain en pleine terre.', 'BD TOPO, hydrographie');
@@ -90,7 +91,7 @@ export function partiLocal(S) {
     const sol = angle180(reco.axeAz, 90);
     pq.push(sol <= 25 ? 'ses grandes façades regardent le nord et le sud : séjours au sud, chambres au nord, soleil l\'hiver et protection facile l\'été' : sol >= 65 ? 'ses façades regardent l\'est et l\'ouest : logements traversants, soleil du matin et du soir' : `ses façades regardent le ${facadesTexte(reco.axeAz)}, un bon compromis d'ensoleillement`);
     if (N.urbain && angle180(reco.axeAz, L.rue.az) <= 20) pq.push('il suit la rue et tient le front bâti');
-    add('Orientation', `Bâtiment(s) allongé(s) selon un axe ${axeTexte(reco.axeAz)}, ${reco.nbBlocs} volume(s) de ${fmt(r.epaisseur)} m d'épaisseur.`, `Parce que ${pq.join(', et ')}.`, 'Calcul sur 18 orientations testées');
+    add('Orientation', `${reco.nbBlocs > 1 ? `${reco.nbBlocs} bâtiments allongés` : 'Un bâtiment allongé'} selon un axe ${axeTexte(reco.axeAz)}, de ${fmt(r.epaisseur)} m d'épaisseur.`, `Parce que ${pq.join(', et ')}.`, 'Calcul sur 18 orientations testées');
     if (N.wEau) {
       const surf = S.allScen.filter(s => s.sdp >= 0.8 * N.max).reduce((m, s) => s.sdp > m.sdp ? s : m, reco);
       if (surf !== reco && surf.barrageEau > reco.barrageEau + 20) arb.push(`L'orientation qui donne le plus de surface (${fmt(surf.sdp)} m², axe ${axeTexte(surf.axeAz)}) se met en travers de l'eau (${fmt(surf.barrageEau)}°). On préfère perdre ${fmt(surf.sdp - reco.sdp)} m² pour laisser passer le ruissellement.`);
@@ -102,7 +103,7 @@ export function partiLocal(S) {
     else if (r.reculVoie <= 1) add('Rue', 'Construire la façade principale à l\'alignement de la rue, jardins à l\'arrière.', 'Parce que le règlement le demande et que cela protège le cœur de parcelle du bruit et des vues.', r.reculVoieSource || 'Règlement');
     else add('Rue', `Garder les ${fmt(r.reculVoie, 1)} m de recul en jardin de devant planté, accès et stationnement visiteurs.`, 'Parce que cette bande est inconstructible de toute façon : autant qu\'elle serve.', r.reculVoieSource || 'Règlement');
     const acc = L.rueHaute || L.rue;
-    add('Accès', `Entrée et accès voitures depuis la rue côté ${azText(acc.dir)}${ter?.pente >= 3 && L.rueHaute !== L.rue ? ' (côté haut du terrain)' : ''}.`, ter?.pente >= 3 ? 'Parce qu\'une rampe qui descend depuis le haut évite que l\'eau de la rue s\'engouffre dans le bâtiment, et que le terrain du bas reste libre pour les jardins.' : 'Parce que c\'est le plus long côté sur rue : un seul accès, le reste de la façade reste disponible.', 'Cadastre et BD TOPO');
+    add('Accès', `Entrée et accès voitures depuis la rue côté ${azText(acc.dir)}${ter?.pente >= 3 && acc !== L.rue ? ' (côté haut du terrain)' : ''}.`, ter?.pente >= 3 && acc !== L.rue ? 'Parce qu\'une rampe qui descend depuis le haut évite que l\'eau de la rue s\'engouffre dans le bâtiment, et que le terrain du bas reste libre pour les jardins.' : 'Parce que c\'est le plus long côté sur rue : un seul accès, le reste de la façade reste disponible.', 'Cadastre et BD TOPO');
   }
   if (ter?.pente >= 2) add('Jardins et eau', `Placer les jardins et la pleine terre (${r.pleineTerre || 0} % minimum) en bas du terrain, côté ${ter.sensEauTexte.replace(/^l'|^le /, '')}.`, 'Parce que c\'est là que l\'eau arrive : un sol perméable l\'absorbe au lieu de la renvoyer sur la voirie ou chez le voisin.', 'RGE ALTI et règlement');
   if (ter?.pente >= 5) { add('Niveaux', 'Suivre la pente avec des demi-niveaux, sans sous-sol côté bas.', `Parce qu'avec ${fmt(ter.denivele, 1)} m de dénivelé, un plateau unique demanderait beaucoup de terrassement et un mur de soutènement.`, 'RGE ALTI'); eviter.push({ erreur: 'Un parking enterré sur toute l\'emprise', pourquoi: 'Il coupe l\'écoulement de l\'eau et coûte cher en soutènement sur un terrain en pente.' }); }
@@ -118,7 +119,7 @@ export function partiLocal(S) {
 
   const idx = reco ? S.picks.findIndex(p => p.orientation === reco.orientation) : -1;
   const phrase = reco ? `${reco.nbBlocs > 1 ? `${reco.nbBlocs} bâtiments` : 'Un bâtiment'} d'axe ${axeTexte(reco.axeAz)}${ter?.pente >= 2 ? ', dans le sens de la pente' : ''}, ${L.rue ? (r.reculVoie <= 1 ? 'à l\'alignement sur rue' : `en retrait de ${fmt(r.reculVoie, 1)} m de la rue`) : ''}${ter?.pente >= 2 ? `, jardins en bas vers ${ter.sensEauTexte}` : ''} : environ ${fmt(reco.sdp)} m² de plancher sur ${reco.niveaux} niveaux.` : 'Aucune implantation neuve ne tient avec les règles retenues : voir l\'existant et les points bloquants.';
-  return { source: 'regles', phrase_cle: phrase, lecture: lec, decisions: D, arbitrages: arb, a_eviter: eviter, reco, recoIdx: idx, pourquoi_scenario: reco ? `Meilleur compromis entre surface (${fmt(reco.sdp)} m², soit ${fmt(100 * reco.sdp / N.max)} % du maximum), écoulement de l'eau, soleil${N.urbain ? ' et alignement sur la rue' : ''}.` : '' };
+  return { source: 'regles', phrase_cle: phrase, lecture: lec, decisions: D, arbitrages: arb, a_eviter: eviter, reco, recoIdx: idx, pourquoi_scenario: reco ? `Meilleur compromis entre surface (${fmt(reco.sdp)} m², soit ${fmt(100 * reco.sdp / N.max)} % du maximum)${N.wEau ? ', écoulement de l\'eau' : ''}, soleil${N.urbain ? ' et alignement sur la rue' : ''}.` : '' };
 }
 
 // ---------- Version Claude ----------
