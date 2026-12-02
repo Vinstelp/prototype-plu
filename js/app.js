@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796193539';
-import * as Geo from './geo.js?v=1796193539';
-import * as R from './rules.js?v=1796193539';
-import * as A from './analysis.js?v=1796193539';
-import { reportHTML } from './report.js?v=1796193539';
+import * as D from './data.js?v=1796193630';
+import * as Geo from './geo.js?v=1796193630';
+import * as R from './rules.js?v=1796193630';
+import * as A from './analysis.js?v=1796193630';
+import { reportHTML } from './report.js?v=1796193630';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -394,7 +394,7 @@ function vPermis() {
   return `<div class="card"><h2>Permis et autorisations déposés</h2>
     ${P.ici.length ? `<ul class="l">${P.ici.map(li).join('')}</ul>` : '<p style="margin:0;font-size:14px">Aucune autorisation enregistrée sur cette parcelle depuis 2013 (permis de construire, d\'aménager, de démolir, et déclarations créant des logements ou des locaux).</p>'}
     ${P.rue.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:14px">Dernières autorisations dans la même rue (${P.rue.length})</summary><ul class="l" style="margin-top:6px">${P.rue.map(li).join('')}</ul></details>` : ''}
-    <p class="hint">Source : Sitadel (SDES), données ${esc(P.millesime)}. Les petites déclarations préalables sans création de surface n'y figurent pas.</p></div>`;
+    ${P.echecs?.length ? `<p class="err">Recherche incomplète : ${esc(P.echecs.join(', '))} non consultés (service saturé).</p>` : ''}<p class="hint">Source : Sitadel (SDES), données ${esc(P.millesime)}. Les petites déclarations préalables sans création de surface n'y figurent pas.</p></div>`;
 }
 
 function vImplantation() {

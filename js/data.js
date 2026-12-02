@@ -180,9 +180,10 @@ export async function permis(parcel, adresse) {
   const m = /^(\d+)\s*(?:bis|ter|[a-z])?\s+(.+?)(?:\s+\d{5}.*)?$/i.exec(adresse || '');
   const voie = m ? norm(m[2]) : null, numVoie = m ? m[1] : null;
   const ici = [], rue = [], echecs = [];
-  await Promise.all(SITADEL.map(async f => {
+  for (const f of SITADEL) { // l'un après l'autre : l'API limite les appels simultanés
     for (let page = 1; page <= 4; page++) {
-      let j; try { j = await getJSON(`${DIDO}/datafiles/${f.rid}/rows?millesime=${mils[f.rid] || '2026-10'}&pageSize=100&page=${page}&COMM=eq:${q.code_insee}&SEC_CADASTRE1=eq:${encodeURIComponent(sec)}`); } catch { if (page === 1) echecs.push(f.nature); break; }
+      const url = `${DIDO}/datafiles/${f.rid}/rows?millesime=${mils[f.rid] || '2026-10'}&pageSize=100&page=${page}&COMM=eq:${q.code_insee}&SEC_CADASTRE1=eq:${encodeURIComponent(sec)}`;
+      let j; try { j = await getJSON(url); } catch { try { await new Promise(r => setTimeout(r, 1200)); j = await getJSON(url); } catch { echecs.push(f.nature); break; } }
       for (const r of j.data || []) {
         let surParcelle = false;
         for (let i = 1; i <= 25 && r['SEC_CADASTRE' + i]; i++) if (r['SEC_CADASTRE' + i].replace(/^0+/, '') === sec && parseInt(r['NUM_CADASTRE' + i], 10) === num) surParcelle = true;
@@ -198,7 +199,7 @@ export async function permis(parcel, adresse) {
       }
       if (!j.data || j.data.length < 100) break;
     }
-  }));
+  }
   const tri = (a, b) => (b.date || '').localeCompare(a.date || '');
   if (echecs.length === SITADEL.length) throw new Error('service Sitadel injoignable');
   return { ici: ici.sort(tri), rue: rue.sort(tri).slice(0, 8), millesime: Object.values(mils).sort().pop() || '', echecs };
