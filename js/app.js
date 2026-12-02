@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796193290';
-import * as Geo from './geo.js?v=1796193290';
-import * as R from './rules.js?v=1796193290';
-import * as A from './analysis.js?v=1796193290';
-import { reportHTML } from './report.js?v=1796193290';
+import * as D from './data.js?v=1796193350';
+import * as Geo from './geo.js?v=1796193350';
+import * as R from './rules.js?v=1796193350';
+import * as A from './analysis.js?v=1796193350';
+import { reportHTML } from './report.js?v=1796193350';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -179,7 +179,7 @@ function recompute() {
   S.allScen = Geo.scenarios(S.parcel, S.buildable, r, S.ter, S.voies);
   S.picks = Geo.pickScenarios(S.allScen, S.ter);
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, cimetieres: S.cimetieres, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(isPAPAG), texteReglement: S.zp?.texte, edges: S.edges });
+  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, cimetieres: S.cimetieres, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
   S.synth = A.localSynthese(S.constats, S.picks[0], S.bilan, S.existant);

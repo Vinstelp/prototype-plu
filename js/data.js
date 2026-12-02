@@ -162,23 +162,23 @@ const SITADEL = [
   { rid: '96883f50-538b-41f9-a059-c6eb97e6a23a', nature: 'Aménagement', num: 'NUM_PA', type: null, etat: 'ETAT_PA', defType: 'PA' },
 ];
 export const ETATS = { 2: 'autorisé', 4: 'annulé', 5: 'travaux commencés', 6: 'travaux terminés' };
-let millesime = null;
-async function lastMillesime() {
-  if (millesime) return millesime;
-  try { const j = await getJSON(`${DIDO}/datasets/6513f0189d7d312c80ec5b5b`); millesime = j.datafiles[0].millesimes.map(m => m.millesime).sort().pop(); }
-  catch { millesime = '2026-10'; }
-  return millesime;
+let millesimes = null; // dernière version publiée de chaque fichier
+async function lastMillesimes() {
+  if (millesimes) return millesimes;
+  millesimes = {};
+  try { const j = await getJSON(`${DIDO}/datasets/6513f0189d7d312c80ec5b5b`); for (const f of j.datafiles) millesimes[f.rid] = f.millesimes.map(m => m.millesime).sort().pop(); } catch {}
+  return millesimes;
 }
 export async function permis(parcel, adresse) {
-  const q = parcel.properties, mil = await lastMillesime();
+  const q = parcel.properties, mils = await lastMillesimes();
   const sec = q.section.replace(/^0+/, ''), num = parseInt(q.numero, 10);
   const norm = x => (x || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   const m = /^(\d+)\s*(?:bis|ter|[a-z])?\s+(.+?)(?:\s+\d{5}.*)?$/i.exec(adresse || '');
   const voie = m ? norm(m[2]) : null, numVoie = m ? m[1] : null;
-  const ici = [], rue = [];
+  const ici = [], rue = [], echecs = [];
   await Promise.all(SITADEL.map(async f => {
     for (let page = 1; page <= 4; page++) {
-      const j = await getJSON(`${DIDO}/datafiles/${f.rid}/rows?millesime=${mil}&pageSize=100&page=${page}&COMM=eq:${q.code_insee}&SEC_CADASTRE1=eq:${encodeURIComponent(sec)}`);
+      let j; try { j = await getJSON(`${DIDO}/datafiles/${f.rid}/rows?millesime=${mils[f.rid] || '2026-10'}&pageSize=100&page=${page}&COMM=eq:${q.code_insee}&SEC_CADASTRE1=eq:${encodeURIComponent(sec)}`); } catch { if (page === 1) echecs.push(f.nature); break; }
       for (const r of j.data || []) {
         let surParcelle = false;
         for (let i = 1; i <= 25 && r['SEC_CADASTRE' + i]; i++) if (r['SEC_CADASTRE' + i].replace(/^0+/, '') === sec && parseInt(r['NUM_CADASTRE' + i], 10) === num) surParcelle = true;
@@ -196,7 +196,8 @@ export async function permis(parcel, adresse) {
     }
   }));
   const tri = (a, b) => (b.date || '').localeCompare(a.date || '');
-  return { ici: ici.sort(tri), rue: rue.sort(tri).slice(0, 8), millesime: mil };
+  if (echecs.length === SITADEL.length) throw new Error('service Sitadel injoignable');
+  return { ici: ici.sort(tri), rue: rue.sort(tri).slice(0, 8), millesime: Object.values(mils).sort().pop() || '', echecs };
 }
 
 // ---------- Relief : grille d'altitudes sur l'emprise de la parcelle ----------
