@@ -80,6 +80,11 @@ export function urbainRules(rules, existant) {
   const r = { ...rules };
   const def = k => /^Valeur par défaut|à remplacer/.test(r[k + 'Source'] || '') || /défaut/.test(r[k + 'Source'] || '') && !/Lu |Article|p\. \d/.test(r[k + 'Source'] || '');
   const tag = ' (tissu urbain dense, valeur type à vérifier dans le règlement)';
+  // Lecture par mots-clés incohérente avec un tissu dense (recul de banlieue, hauteur bien sous les voisins) : écartée
+  const motif = k => /^Lu par mots-clés/.test(r[k + 'Source'] || '');
+  const ecarte = (k, v, pourquoi) => { r[k + 'Source'] = `Écarté (${pourquoi}) : ${r[k + 'Source'].slice(0, 140)} — valeur type retenue`; r[k] = v; };
+  if (motif('reculVoie') && r.reculVoie >= 4) ecarte('reculVoie', 0, `recul de ${r.reculVoie} m lu par mots-clés, peu probable en ordre continu`);
+  if (motif('hauteur') && med && r.hauteur < 0.6 * med) ecarte('hauteur', H, `${r.hauteur} m lus par mots-clés, bien sous les ${Math.round(med)} m des voisins`);
   if (def('hauteur')) { r.hauteur = H; r.hauteurSource = `Hauteur des immeubles voisins : ${med ? `médiane ${String(Math.round(med * 10) / 10).replace('.', ',')} m sur ${hs.length} bâtiments (BD TOPO)` : 'non mesurée, 15 m retenus'}${tag}`; }
   if (def('ces')) { r.ces = 0; r.cesSource = `Emprise non limitée${tag}`; }
   if (def('reculVoie')) { r.reculVoie = 0; r.reculVoieSource = `À l'alignement de la rue${tag}`; }

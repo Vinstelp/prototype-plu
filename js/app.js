@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796210230';
-import * as Geo from './geo.js?v=1796210230';
-import * as R from './rules.js?v=1796210230';
-import * as A from './analysis.js?v=1796210230';
-import * as RL from './relecture.js?v=1796210230';
-import { reportHTML } from './report.js?v=1796210230';
-import * as PA from './parti.js?v=1796210230';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796210230';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796210230';
+import * as D from './data.js?v=1796210285';
+import * as Geo from './geo.js?v=1796210285';
+import * as R from './rules.js?v=1796210285';
+import * as A from './analysis.js?v=1796210285';
+import * as RL from './relecture.js?v=1796210285';
+import { reportHTML } from './report.js?v=1796210285';
+import * as PA from './parti.js?v=1796210285';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796210285';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796210285';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

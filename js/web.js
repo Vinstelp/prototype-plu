@@ -164,7 +164,7 @@ const SYSTEME_TROU = "Réponds en français à partir des seules pages trouvées
 export function trous(S) {
   const t = [], p = S.parcel.properties, z = S.zone?.properties || {}, r = S.rules || {};
   const commune = `${p.nom_com} (${p.code_dep})`;
-  const defaut = k => /défaut|valeur type/i.test(r[k + 'Source'] || '');
+  const defaut = k => /défaut|valeur type|^Écarté/i.test(r[k + 'Source'] || '');
   const nbDef = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(defaut).length;
   if (z.libelle && !['rnu', 'cc'].includes(r.origine) && !S.gpu?.cc && (nbDef >= 2 || ['zone-introuvable', 'pas-de-pdf', 'erreur'].includes(S.rulesState)))
     t.push({ cle: 'regles', titre: `Règles de la ${/^zone/i.test(z.libelle) ? '' : 'zone '}${z.libelle}`.replace('la Zone', 'la zone'), pourquoi: S.rulesState === 'ok-motifs' ? `${nbDef} règles sur 4 non trouvées dans le règlement` : 'règlement illisible ou zone absente du PDF',
