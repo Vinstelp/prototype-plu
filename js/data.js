@@ -29,6 +29,27 @@ export async function geocode(q, limit = 5) {
   catch { return (await getJSON(`https://api-adresse.data.gouv.fr/search/?q=${e}&limit=${limit}`)).features; }
 }
 
+// Le premier résultat du géocodeur correspond-il vraiment à ce qui a été tapé ?
+const norm = x => (x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const TYPE_VOIE = { rue: 'rue', r: 'rue', avenue: 'avenue', av: 'avenue', ave: 'avenue', boulevard: 'boulevard', bd: 'boulevard', bld: 'boulevard', place: 'place', pl: 'place', chemin: 'chemin', ch: 'chemin', route: 'route', rte: 'route', impasse: 'impasse', imp: 'impasse', allee: 'allee', cours: 'cours', quai: 'quai', square: 'square', passage: 'passage', faubourg: 'faubourg', fg: 'faubourg', esplanade: 'esplanade', promenade: 'promenade', ruelle: 'ruelle', traverse: 'traverse', montee: 'montee', sentier: 'sentier', voie: 'voie', residence: 'residence', lotissement: 'lotissement', hameau: 'hameau', lieu: 'lieu', cite: 'cite', parvis: 'parvis', rond: 'rond' };
+const typeVoie = t => { for (const w of norm(t).split(' ')) if (TYPE_VOIE[w]) return TYPE_VOIE[w]; return null; };
+export function confianceAdresse(q, f) {
+  const p = f.properties, nq = norm(q), raisons = [];
+  if (p.type === 'municipality') return { commune: true, raisons: ['seulement une commune'] };
+  const cp = /\b(\d{5})\b/.exec(q)?.[1];
+  if (cp && p.postcode && cp !== p.postcode && cp.slice(0, 2) === p.postcode.slice(0, 2) && !nq.includes(norm(p.city))) raisons.push(`code postal ${p.postcode} au lieu de ${cp}`);
+  const villeTapee = nq.replace(/\b\d+\b/g, ' ');
+  if (p.city && /[a-z]{3}/.test(villeTapee) && !nq.includes(norm(p.city)) && !norm(p.city).split(' ').filter(w => w.length > 3).every(w => nq.includes(w))) {
+    const finTapee = norm(q.split(',').pop().replace(/\d{5}/, ''));
+    if (finTapee && finTapee.length > 2 && !norm(p.city).includes(finTapee) && !(p.street && norm(p.street).includes(finTapee))) raisons.push(`commune trouvée : ${p.city}`);
+  }
+  const tq = typeVoie(q.replace(/\d{5}.*/, '')), tr = typeVoie(p.street || p.name || '');
+  if (tq && tr && tq !== tr) raisons.push(`« ${tr} » trouvée au lieu de « ${tq} »`);
+  const numTape = /^\s*\d+/.test(q);
+  if (p.type === 'street' || p.type === 'locality') raisons.push(numTape ? 'numéro introuvable : seulement la voie' : 'adresse sans numéro : point au milieu de la voie');
+  return { commune: false, raisons, sur: raisons.length === 0 || (raisons.length === 1 && /sans numéro/.test(raisons[0])) };
+}
+
 export async function reverse(lon, lat) {
   try { return (await getJSON(`https://data.geopf.fr/geocodage/reverse?lon=${lon}&lat=${lat}&index=address&limit=1`)).features?.[0]?.properties?.label || null; } catch { return null; }
 }
@@ -57,6 +78,7 @@ export function fusion(parcels) {
 export function refTexte(p, court = false) {
   const sec = String(p.section).replace(/^0+/, '');
   const nums = (p.numeros || [p.numero]).map(n => parseInt(n, 10));
+  if (/^\d+$/.test(sec)) return court ? `${sec}-${nums.join(', ')}` : `section ${sec}, parcelle${nums.length > 1 ? 's' : ''} ${nums.join(', ')}`; // Alsace-Moselle : sections numérotées
   return court ? `${sec} ${nums.join(', ')}` : `section ${sec} n° ${nums.join(', ')}`;
 }
 // Corrige les libellés mal encodés du Géoportail (« ChÃ¢teau » → « Château »)
@@ -90,17 +112,16 @@ export async function gpuAll(parcel, pt) {
   if (docs[0]) {
     try { details = await getJSON(`https://www.geoportail-urbanisme.gouv.fr/api/document/${docs[0].gpu_doc_id || docs[0].id}/details`); } catch {}
   }
-  let rnu = null;
-  if (!docs.length) {
-    try { rnu = (await getJSON(`https://apicarto.ign.fr/api/gpu/municipality?insee=${parcel.properties.code_insee}`)).features?.[0]?.properties?.is_rnu; } catch {}
-  }
+  // Commune : RNU, littorale (loi Littoral)
+  let rnu = null, littoral = false;
+  try { const m = (await getJSON(`https://apicarto.ign.fr/api/gpu/municipality?insee=${parcel.properties.code_insee}`)).features?.[0]?.properties || {}; rnu = docs.length ? false : m.is_rnu; littoral = !!m.is_coastline; } catch {}
   // Carte communale : pas de zones mais des secteurs constructibles (01) ou non (02), et le RNU s'applique
   const cc = docs[0]?.du_type === 'CC';
   const secteurs = feats(scc);
   const secteurPt = secteurs.find(f => { try { return turf.booleanPointInPolygon(pt, f); } catch { return false; } }) || secteurs.find(f => f.properties.typesect === '01') || secteurs[0] || null;
   for (const f of [...feats(supS), ...feats(supL), ...feats(supP)]) f.properties.nomsuplitt = fixEnc(f.properties.nomsuplitt);
   return {
-    docs, details, rnu, cc, secteurs,
+    docs, details, rnu, littoral, cc, secteurs,
     zone: feats(zone)[0] || (cc && secteurPt ? { ...secteurPt, properties: { ...secteurPt.properties, typezone: secteurPt.properties.typesect === '01' ? 'U' : secteurPt.properties.typesect === '02' ? 'N' : 'AUs', cc: true } } : null),
     prescriptions: [...feats(psurf), ...feats(plin), ...feats(ppct)],
     infos: feats(info),
@@ -109,7 +130,17 @@ export async function gpuAll(parcel, pt) {
   };
 }
 
-export function reglementUrl(zone, details) {
+const sansAncre = u => u && u.replace(/(#|%23).*$/i, '');
+export function reglementUrl(zone, details) { return sansAncre(reglementUrlBrute(zone, details)); }
+// Autres pièces écrites du règlement (règlement découpé en plusieurs livres ou fichiers)
+export function reglementFichiers(zone, details) {
+  const q = zone?.properties || {};
+  const wm = details?.writingMaterials || {};
+  const id = q.gpu_doc_id || details?.id, part = q.partition || details?.partition;
+  return Object.entries(wm).filter(([n]) => /regl|rglt|livre|dispositions/i.test(n) && /\.pdf$/i.test(n) && !/graphique|zonage|plan_|_plan|annexe|oap|padd|rapport/i.test(n))
+    .map(([n, u]) => sansAncre(part && id ? `https://data.geopf.fr/annexes/gpu/documents/${encodeURIComponent(part)}/${encodeURIComponent(id)}/${encodeURIComponent(n)}` : u));
+}
+function reglementUrlBrute(zone, details) {
   const q = zone?.properties || {};
   // Le site du GPU ne renvoie pas d'en-têtes CORS : on passe par data.geopf.fr/annexes, qui les renvoie.
   const annexe = (part, id, f) => `https://data.geopf.fr/annexes/gpu/documents/${encodeURIComponent(part)}/${encodeURIComponent(id)}/${encodeURIComponent(f)}`;
@@ -138,6 +169,7 @@ export async function risques(lon, lat, insee) {
     getJSON(`${base}/gaspar/papi?code_insee=${insee}`),
   ]);
   const rn = v => v?.risquesNaturels || {};
+  const rt = v => v?.risquesTechnologiques || {};
   const v = r => r.status === 'fulfilled' ? r.value : null;
   return {
     commune: (v(gaspar)?.data?.[0]?.risques_detail || []).map(x => x.libelle_risque_long),
@@ -148,6 +180,8 @@ export async function risques(lon, lat, insee) {
     radon: v(radon)?.data?.[0]?.classe_potentiel || null,
     // rapport « mes risques » à l'adresse : inondation, remontée de nappe, mouvements de terrain…
     adresse: Object.values(rn(v(rapport))).filter(x => x.present).map(x => ({ libelle: x.libelle, commune: x.libelleStatutCommune, adresse: x.libelleStatutAdresse })),
+    // risques technologiques à l'adresse : pollution des sols, canalisations de matières dangereuses, ICPE, nucléaire…
+    techno: Object.entries(rt(v(rapport))).filter(([, x]) => x?.present).map(([k, x]) => ({ cle: k, libelle: x.libelle, commune: x.libelleStatutCommune, adresse: x.libelleStatutAdresse })),
     // arrêtés de catastrophe naturelle de la commune, du plus récent au plus ancien
     catnat: (v(catnat)?.data || []).map(x => ({ risque: x.libelle_risque_jo, debut: x.date_debut_evt, arrete: x.date_publication_arrete, code: x.code_national_catnat }))
       .sort((a, b) => b.debut.split('/').reverse().join('').localeCompare(a.debut.split('/').reverse().join(''))),
@@ -240,11 +274,15 @@ export async function permis(parcel, adresse) {
   const m = /^(\d+)\s*(?:bis|ter|[a-z])?\s+(.+?)(?:\s+\d{5}.*)?$/i.exec(adresse || '');
   const voie = m ? norm(m[2]) : null, numVoie = m ? m[1] : null;
   const ici = [], rue = [], echecs = [];
+  // Paris, Lyon, Marseille : le cadastre donne la ville entière, l'identifiant de parcelle donne l'arrondissement
+  const arr = String(q.idu || '').slice(0, 5);
+  const cpArr = /^751\d\d$/.test(arr) ? '750' + arr.slice(3) : /^6938\d$/.test(arr) ? '6900' + arr[4] : /^132\d\d$/.test(arr) ? '130' + arr.slice(3) : null;
   for (const f of SITADEL) { // l'un après l'autre : l'API limite les appels simultanés
     for (let page = 1; page <= 4; page++) {
       const url = `${DIDO}/datafiles/${f.rid}/rows?millesime=${mils[f.rid] || '2026-10'}&pageSize=100&page=${page}&COMM=eq:${q.code_insee}&SEC_CADASTRE1=eq:${encodeURIComponent(sec)}`;
       let j; try { j = await getJSON(url); } catch { try { await new Promise(r => setTimeout(r, 1200)); j = await getJSON(url); } catch { echecs.push(f.nature); break; } }
       for (const r of j.data || []) {
+        if (cpArr && r.ADR_CODPOST_TER && String(r.ADR_CODPOST_TER).padStart(5, '0') !== cpArr && !(cpArr === '75016' && String(r.ADR_CODPOST_TER) === '75116')) continue; // autre arrondissement
         let surParcelle = false;
         for (let i = 1; i <= 25 && r['SEC_CADASTRE' + i]; i++) if (r['SEC_CADASTRE' + i].replace(/^0+/, '') === sec && nums.includes(parseInt(r['NUM_CADASTRE' + i], 10))) surParcelle = true;
         const memeAdresse = voie && norm(r.ADR_LIBVOIE_TER).includes(voie) && norm(r.ADR_NUM_TER).split(' ')[0] === numVoie;
@@ -262,7 +300,7 @@ export async function permis(parcel, adresse) {
   }
   const tri = (a, b) => (b.date || '').localeCompare(a.date || '');
   if (echecs.length === SITADEL.length) throw new Error('service Sitadel injoignable');
-  return { ici: ici.sort(tri), rue: rue.sort(tri).slice(0, 8), millesime: Object.values(mils).sort().pop() || '', echecs };
+  return { ici: ici.sort(tri), rue: rue.sort(tri).slice(0, 8), millesime: Object.values(mils).sort().pop() || '', echecs, arrondissement: cpArr };
 }
 
 // Études publiées (HAL, archive ouverte) qui parlent de ruissellement ou d'inondation sur la commune
@@ -301,15 +339,18 @@ export async function reliefGrid(parcel, n = 12) {
 }
 
 // ---------- Prix (DVF) ----------
+// DVF ne couvre ni l'Alsace-Moselle (livre foncier) ni Mayotte
+export const horsDVF = dep => ['57', '67', '68', '976'].includes(String(dep));
 export async function dvf(lon, lat, rayonM = 600) {
   const d = rayonM / 111000, dl = d / Math.cos(lat * Math.PI / 180);
   const an = new Date().getFullYear() - 3;
   const url = `https://apidf-preprod.cerema.fr/dvf_opendata/geomutations/?in_bbox=${lon - dl},${lat - d},${lon + dl},${lat + d}&anneemut_min=${an}&page_size=500`;
   const j = await getJSON(url);
   const rows = (j.features || []).map(f => f.properties).filter(p => p.libnatmut === 'Vente' && p.nblocmut === 1 && +p.sbati >= 15 && +p.valeurfonc > 10000);
+  const peu = [];
   const stat = (filter) => {
     const v = rows.filter(filter).map(p => +p.valeurfonc / +p.sbati).filter(x => x > 300 && x < 30000).sort((a, b) => a - b);
-    if (!v.length) return null;
+    if (v.length < 10) { if (v.length) peu.push(v.length); return null; } // moins de 10 ventes : médiane pas fiable
     const q = f => v[Math.min(v.length - 1, Math.floor(f * v.length))];
     return { n: v.length, median: Math.round(q(0.5)), p25: Math.round(q(0.25)), p75: Math.round(q(0.75)) };
   };
@@ -317,6 +358,6 @@ export async function dvf(lon, lat, rayonM = 600) {
     appartements: stat(p => /APPARTEMENT/.test(p.libtypbien)),
     appartementsNeufs: stat(p => /APPARTEMENT/.test(p.libtypbien) && p.vefa),
     maisons: stat(p => /MAISON/.test(p.libtypbien)),
-    depuis: an, total: j.count,
+    depuis: an, total: j.count, peuDeVentes: peu.length ? Math.max(...peu) : 0,
   };
 }

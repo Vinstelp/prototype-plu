@@ -130,3 +130,87 @@ export async function rechercheWeb(cfg, ctx, getS, onEtape) {
   cache.set(k, res);
   return res;
 }
+
+// ---------- Partie non prédéfinie : combler les trous de l'analyse ----------
+// Le code sait ce qu'il n'a pas trouvé (règles non lues, document absent, zonage du PPR, points « à vérifier »).
+// Pour chaque trou, une recherche Exa ciblée avec un schéma de réponse ; les valeurs reviennent marquées « lu sur le web ».
+const NUM = d => ({ type: 'number', description: `${d} ; -1 si les sources ne le disent pas` });
+const SCH_REGLES = {
+  type: 'object', required: ['zone_trouvee', 'vocation', 'logements_autorises', 'hauteur_m', 'emprise_pct', 'recul_voie_m', 'recul_limites_m', 'stationnement_par_logement', 'logement_social_pct', 'resume', 'sources'],
+  properties: {
+    zone_trouvee: { type: 'boolean', description: 'true seulement si une source donne le règlement de cette zone précise du PLU de cette commune' },
+    vocation: { type: 'string', description: 'Vocation de la zone en quelques mots' },
+    logements_autorises: { type: 'string', enum: ['oui', 'sous conditions', 'non', 'inconnu'] },
+    hauteur_m: NUM('Hauteur maximale des constructions en mètres'),
+    emprise_pct: NUM("Emprise au sol maximale en %, 0 si elle n'est pas réglementée"),
+    recul_voie_m: NUM("Recul minimal par rapport aux voies en mètres, 0 si implantation à l'alignement"),
+    recul_limites_m: NUM('Recul minimal aux limites séparatives en mètres, 0 si implantation sur limite autorisée'),
+    stationnement_par_logement: NUM('Places de stationnement exigées par logement'),
+    logement_social_pct: NUM('Part de logements sociaux imposée en %'),
+    resume: { type: 'string', description: 'Les règles clés de la zone en 2 ou 3 phrases, avec les conditions' },
+    sources: { type: 'array', items: { type: 'string' }, description: 'URL des pages utilisées' },
+  },
+};
+const SCH_QUESTION = {
+  type: 'object', required: ['reponse', 'explication', 'sources'],
+  properties: {
+    reponse: { type: 'string', enum: ['oui', 'non', 'en partie', 'inconnu'] },
+    explication: { type: 'string', description: 'Réponse précise en 1 à 3 phrases, propre à cette commune ou cette adresse' },
+    sources: { type: 'array', items: { type: 'string' }, description: 'URL des pages utilisées' },
+  },
+};
+const SYSTEME_TROU = "Réponds en français à partir des seules pages trouvées. Si aucune page ne parle précisément de cette commune ou de cette zone, dis-le (zone_trouvee false, reponse inconnu, valeurs -1). Ne donne jamais une règle d'une autre commune ou d'une autre zone.";
+
+// Trous repérés par l'analyse (S : état de l'analyse)
+export function trous(S) {
+  const t = [], p = S.parcel.properties, z = S.zone?.properties || {}, r = S.rules || {};
+  const commune = `${p.nom_com} (${p.code_dep})`;
+  const defaut = k => /défaut|valeur type/i.test(r[k + 'Source'] || '');
+  const nbDef = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(defaut).length;
+  if (z.libelle && !['rnu', 'cc'].includes(r.origine) && !S.gpu?.cc && (nbDef >= 2 || ['zone-introuvable', 'pas-de-pdf', 'erreur'].includes(S.rulesState)))
+    t.push({ cle: 'regles', titre: `Règles de la zone ${z.libelle}`, pourquoi: S.rulesState === 'ok-motifs' ? `${nbDef} règles sur 4 non trouvées dans le règlement` : 'règlement illisible ou zone absente du PDF',
+      query: `Règlement du PLU de ${commune}${S.gpu?.details?.title ? ` (${S.gpu.details.title})` : ''}, zone ${z.libelle}${z.libelong ? ` « ${z.libelong} »` : ''} : vocation de la zone, hauteur maximale, emprise au sol, implantation par rapport aux voies et aux limites séparatives, stationnement, logements sociaux. Donne les valeurs chiffrées de cette zone.`,
+      schema: SCH_REGLES });
+  if (!S.gpu?.docs?.length && S.gpu?.rnu === false)
+    t.push({ cle: 'document', titre: "Document d'urbanisme absent du Géoportail", pourquoi: "la commune n'est pas au RNU mais aucun document n'est en ligne",
+      query: `Quel document d'urbanisme s'applique à ${commune} : PLU, PLU intercommunal ou carte communale ? Est-il approuvé, à quelle date, et où le consulter ?`, schema: SCH_QUESTION });
+  for (const c of (S.constats || []).filter(c => c.ppr)) {
+    t.push({ cle: 'ppr-' + c.ppr, titre: `Zonage du ${c.titre.toLowerCase()}`, pourquoi: 'le plan de prévention s\'applique mais sa zone sur la parcelle est inconnue',
+      query: `${c.titre} de ${commune}${c.source.split(' : ')[1] ? ` (${c.source.split(' : ')[1]})` : ''} : quelle zone (rouge, bleue…) couvre ${S.label || 'la ' + D_ref(p)}, et que permet-elle pour des logements neufs ?`, schema: SCH_QUESTION });
+    break;
+  }
+  for (const c of (S.constats || []).filter(c => /à vérifier/.test(c.titre)).slice(0, 2)) {
+    const q = /Montagne/.test(c.titre) ? `La commune de ${commune} est-elle classée en zone de montagne au titre de la loi Montagne ?`
+      : /50 pas/.test(c.titre) ? `La zone des cinquante pas géométriques couvre-t-elle ${S.label || 'le centre'} à ${commune} ?` : null;
+    if (q) t.push({ cle: 'verif-' + c.titre.slice(0, 20), titre: c.titre.replace(/\s*\(à vérifier\)/, ''), pourquoi: 'estimation du code à confirmer', query: q, schema: SCH_QUESTION });
+  }
+  return t.slice(0, 4);
+}
+const D_ref = p => `parcelle ${String(p.section).replace(/^0+/, '')} ${parseInt(p.numero, 10)}`;
+
+const cacheTrous = new Map();
+export async function comblerTrous(cfg, liste, onUn) {
+  const res = await Promise.allSettled(liste.map(async t => {
+    if (cacheTrous.has(t.query)) { const r = cacheTrous.get(t.query); onUn?.(r); return r; }
+    const j = await appel(cfg, '/search', { query: t.query, type: 'deep', systemPrompt: SYSTEME_TROU, outputSchema: t.schema, numResults: 6, contents: { highlights: true } });
+    const o = sortie(j);
+    const r = { ...t, reponse: o, cout: cout(j), sources: (o.sources || []).filter(u => typeof u === 'string' && /^https?:\/\//.test(u)).slice(0, 4) };
+    delete r.schema;
+    cacheTrous.set(t.query, r); onUn?.(r);
+    return r;
+  }));
+  return res.map((x, i) => x.status === 'fulfilled' ? x.value : { ...liste[i], schema: undefined, erreur: x.reason?.message });
+}
+
+// Valeurs du web à reprendre dans les règles (seulement là où le code n'a rien lu)
+export function reglesDuWeb(rules, trou) {
+  const o = trou?.reponse;
+  if (!o?.zone_trouvee) return null;
+  const src = `Lu sur le web (Exa), à vérifier dans le règlement : ${(o.resume || '').slice(0, 220)}${trou.sources[0] ? ` — ${trou.sources[0]}` : ''}`;
+  const r = { ...rules }; let n = 0;
+  const put = (k, v, min, max) => { if (typeof v === 'number' && v >= min && v <= max && /défaut|valeur type/i.test(r[k + 'Source'] || '')) { r[k] = v; r[k + 'Source'] = src; n++; } };
+  put('hauteur', o.hauteur_m, 3, 80); put('ces', o.emprise_pct, 0, 100); put('reculVoie', o.recul_voie_m, 0, 40); put('reculLimites', o.recul_limites_m, 0, 30);
+  put('stationnement', o.stationnement_par_logement, 0, 4); put('logementSocial', o.logement_social_pct, 0, 100);
+  if (o.logements_autorises === 'non') (r.notes = [...(r.notes || [])]).push(`D'après le web, la zone n'autorise pas les logements (${o.vocation}) : à vérifier.`);
+  return n || o.logements_autorises === 'non' ? r : null;
+}

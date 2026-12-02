@@ -1,7 +1,7 @@
 // Planche de synthèse d'une page (paysage) : plan des contraintes, enveloppe 3D, scénarios, vigilance.
 // Tout est dessiné en SVG à partir des géométries, pour s'imprimer net sans dépendre de la carte.
-import { localFrame } from './geo.js?v=1796202962';
-import { refTexte } from './data.js?v=1796202962';
+import { localFrame } from './geo.js?v=1796208520';
+import { refTexte } from './data.js?v=1796208520';
 
 const C = { bleu: '#0e4c6e', ciel: '#9fd3ef', vert: '#7cbf7a', orange: '#e0752d', gris: '#8d939b', grisC: '#c9cdd2', eau: '#1f6fd1', rouge: '#c8371e' };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -187,7 +187,7 @@ export function plancheHTML(S) {
   <div class="pl-grid">
     <section class="pl-box"><h3>1. Contraintes en plan</h3>
       <div class="pl-ctx"><b>Contexte connu</b><ul>
-        <li>${S.gpu?.cc ? `Carte communale, secteur ${esc(z?.libelle || '?')}${z?.libelong ? ` (${esc(z.libelong.toLowerCase())})` : ''}` : z ? `Zone ${esc(z.libelle)}${z.libelong ? ' : ' + esc(z.libelong.slice(0, 70)) : ''}` : S.gpu?.rnu ? 'Règlement national d\'urbanisme' : 'Zone non trouvée'}</li>
+        <li>${S.gpu?.cc ? `Carte communale, secteur ${esc(z?.libelle || '?')}${z?.libelong ? ` (${esc(z.libelong.toLowerCase())})` : ''}` : z ? `${/^zone/i.test(z.libelle || '') ? '' : 'Zone '}${esc(z.libelle)}${z.libelong ? ' : ' + esc(z.libelong.slice(0, 70)) : ''}` : S.gpu?.rnu ? 'Règlement national d\'urbanisme' : 'Zone non trouvée'}</li>
         <li>${S.gpu?.cc || S.gpu?.rnu ? 'Règles du Règlement national d\'urbanisme (RNU)' : esc(d?.title ? d.title.replace(/Plan Local d'Urbanisme/i, 'PLU').slice(0, 70) : (S.gpu?.docs?.[0]?.du_type || ''))}</li>
         <li>${ex?.emprise ? `Bâti existant : ${fmt(ex.emprise)} m² au sol, ${ex.niveauxMax} niv.${ex.logements ? `, ${ex.logements} logts` : ''}` : 'Terrain sans bâti repéré'}</li>
         <li>${permis ? `${esc(permis.type || '')} n° ${esc(permis.numero || '')} ${esc(permis.etat)} (${esc(permis.date || '')})${permis.surfHab ? ` : ${permis.logements || 1} logt, ${fmt(permis.surfHab)} m²${permis.surfaceTerrain ? ` sur ${fmt(permis.surfaceTerrain)} m² de terrain déclaré` : ''}` : ''}` : 'Aucun permis enregistré depuis 2013'}</li>

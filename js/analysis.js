@@ -1,16 +1,20 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796202962';
+import { askClaude } from './rules.js?v=1796208520';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
 
 export function analyse(ctx) {
   const out = [];
-  const add = (domaine, gravite, titre, detail, source, parade = '') => out.push({ domaine, gravite, titre, detail, source, parade });
+  const add = (domaine, gravite, titre, detail, source, parade = '', extra) => out.push({ domaine, gravite, titre, detail, source, parade, ...extra });
   const { zone, gpu, rules, risques, eau, ter, scen, parcelArea } = ctx;
   const z = zone?.properties || {};
+  const nomZ = `${/^zone/i.test(z.libelle || '') ? '' : 'Zone '}${z.libelle || ''}`; // évite « Zone Zone Nl »
+  const long = `${z.libelong || ''}`;
+  const dep = String(ctx.dep || '');
+  const dom = /^97/.test(dep);
 
   // --- Agent règlement ---
   if (!gpu.docs.length) add('Règlement', gpu.rnu ? 'info' : 'majeur', gpu.rnu ? 'Commune au RNU' : "Pas de document d'urbanisme publié",
@@ -22,10 +26,26 @@ export function analyse(ctx) {
       `La commune a une carte communale${gpu.docs[0]?.name ? ` (${gpu.docs[0].name})` : ''} : elle délimite où l'on peut construire, et les règles de construction sont celles du RNU (R111-16 à R111-28).${zc.length && gpu.secteurs.length > zc.length ? ' Une partie du terrain est hors secteur constructible.' : ''}`,
       `Géoportail de l'Urbanisme, carte communale, secteur ${z.libelle || '?'}`, z.typesect === '01' ? '' : "Les constructions nouvelles sont interdites hors secteur constructible, sauf extension de l'existant et équipements.");
   }
-  if (!gpu.cc && (z.typezone === 'A' || z.typezone === 'N')) add('Règlement', 'bloquant', `Zone ${z.libelle} : ${z.typezone === 'A' ? 'agricole' : 'naturelle'}`, "Les constructions nouvelles y sont en principe interdites, sauf exceptions très encadrées.", `PLU, zone ${z.libelle}`, "Vérifier les secteurs de taille et de capacité limitées (STECAL) ou une évolution du PLU.");
+  if (!gpu.cc && (z.typezone === 'A' || z.typezone === 'N')) {
+    const stecal = /STECAL|taille et (?:de )?capacit|loisir|tourisme|touristique|camping|h[ée]bergement|équipement|sport/i.test(long);
+    add('Règlement', 'bloquant', `${nomZ} : ${z.typezone === 'A' ? 'agricole' : 'naturelle'}${stecal ? ', secteur à vocation particulière' : ''}`,
+      stecal ? `Le libellé du PLU dit : « ${long} ». C'est un secteur de taille et de capacité limitées (STECAL) réservé à cet usage : des logements ordinaires n'y sont pas prévus.` : `Les constructions nouvelles y sont en principe interdites, sauf exceptions très encadrées.${long ? ` Libellé du PLU : « ${long} ».` : ''}`,
+      `PLU, zone ${z.libelle}`, stecal ? "Seules les constructions liées à la vocation du secteur sont admises : vérifier le règlement du STECAL, ou viser un autre terrain." : "Vérifier les secteurs de taille et de capacité limitées (STECAL) ou une évolution du PLU.");
+  }
+  // Libellé long de la zone : il dit parfois l'essentiel (érosion, risque, vocation)
+  if (z.typezone === 'U' || /^AU/.test(z.typezone || '')) {
+    if (/[ée]rosion|trait de c[ôo]te|recul du littoral/i.test(long)) add('Risques', 'bloquant', 'Zone exposée à l\'érosion du littoral', `Le PLU décrit la zone ainsi : « ${long} ». Dans ces secteurs, les constructions nouvelles qui augmentent la capacité d'accueil sont en général interdites.`, `PLU, zone ${z.libelle}`, "Lire le règlement de la zone et la carte locale d'exposition au recul du trait de côte avant toute esquisse.");
+    else if (/inondable|submersion|risque/i.test(long)) add('Risques', 'majeur', `Zone soumise à un risque d'après le PLU`, `Libellé : « ${long} ».`, `PLU, zone ${z.libelle}`, 'Lire les conditions particulières du règlement de zone (cote de plancher, interdictions).');
+    else if (/activit|industri|artisan|commerc|économique|portuaire|aéroportuaire|militaire|ferroviaire/i.test(long) && !/habitat|logement|mixte|résidenti/i.test(long)) add('Règlement', 'majeur', 'Zone à vocation d\'activités', `Libellé : « ${long} ». Le logement y est souvent interdit ou limité au gardiennage.`, `PLU, zone ${z.libelle}`, 'Vérifier les destinations autorisées dans le règlement (article 1 ou 2).');
+    else if (/[ée]quipement|loisir|sport|camping|tourisme/i.test(long) && !/habitat|logement|mixte/i.test(long)) add('Règlement', 'majeur', 'Zone réservée aux équipements ou aux loisirs', `Libellé : « ${long} ». Les logements ordinaires n'y sont en principe pas prévus.`, `PLU, zone ${z.libelle}`, 'Vérifier les destinations autorisées dans le règlement.');
+  }
   if (z.typezone === 'AUs') add('Règlement', 'bloquant', 'Zone à urbaniser stricte', "Elle ne s'ouvre qu'après une modification ou une révision du PLU.", `PLU, zone ${z.libelle}`, "Se renseigner sur le calendrier d'ouverture à l'urbanisation auprès de la collectivité.");
   if (z.typezone === 'AUc') add('Règlement', 'mineur', 'Zone à urbaniser ouverte', "Constructible, souvent sous condition d'une opération d'ensemble et du respect de l'OAP.", `PLU, zone ${z.libelle}`, "Lire l'OAP du secteur avant de dessiner le plan masse.");
-  if (rules.origine === 'defaut') add('Règlement', 'majeur', 'Règles chiffrées non lues', "Hauteur, emprise et reculs sont des valeurs par défaut : le volume calculé est indicatif.", 'Prototype', "Lancer la lecture du règlement (onglet Règles) ou saisir les valeurs à la main.");
+  const nbDef = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(rules[k + 'Source'] || '') && !/^Lu sur le web/.test(rules[k + 'Source'] || '')).length;
+  const nbWeb = ['hauteur', 'ces', 'reculVoie', 'reculLimites', 'stationnement', 'logementSocial'].filter(k => /^Lu sur le web/.test(rules[k + 'Source'] || '')).length;
+  if (nbDef >= 2 && !['rnu', 'cc'].includes(rules.origine)) add('Règlement', 'mineur', rules.urbain ? 'Règles non lues : valeurs types de centre-ville' : 'Règles chiffrées non lues',
+    rules.urbain ? `${nbDef} règles sur 4 sont des valeurs types de tissu dense (alignement, mitoyenneté, emprise libre, hauteur des voisins) : le volume calculé est un ordre de grandeur.` : `${nbDef} règles sur 4 (hauteur, emprise, reculs) sont des valeurs par défaut : le volume calculé est indicatif.`, 'Prototype', "Lire le règlement (onglet Règles) ou saisir les valeurs à la main.", { fiabilite: true });
+  if (nbWeb) add('Règlement', 'info', `${nbWeb} règle(s) trouvée(s) sur le web`, 'Valeurs lues par la recherche web (Exa) faute de règlement lisible : à confirmer dans le règlement officiel.', 'Recherche web (Exa)', '', { fiabilite: true });
   for (const n of rules.notes || []) add('Règlement', 'mineur', rules.origine === 'cc' || rules.origine === 'rnu' ? 'Règle nationale (RNU)' : 'Point du règlement', n, rules.origine === 'cc' || rules.origine === 'rnu' ? "Code de l'urbanisme, RNU" : 'Règlement de zone');
   const ebc = gpu.prescriptions.filter(p => /bois|EBC|espace boisé/i.test(`${p.properties.libelle} ${p.properties.txt}`) || p.properties.typepsc === '01');
   if (ebc.length) add('Règlement', 'majeur', 'Espace boisé classé sur la parcelle', "Aucune construction ni défrichement possible dans son périmètre ; il est retiré de la surface constructible.", 'PLU, prescription EBC', "Implanter le bâti hors du périmètre boisé ; il compte souvent dans la pleine terre.");
@@ -47,6 +67,11 @@ export function analyse(ctx) {
       expire ? "Faire confirmer par la mairie que le gel est levé (certificat d'urbanisme), et lire l'OAP du secteur qui fixe le projet attendu." : "Attendre la levée du gel, ou se rapprocher de la commune : elle peut acquérir le terrain (droit de délaissement).");
   }
   if (er.length) add('Règlement', 'majeur', 'Emplacement réservé', "Une partie du terrain est réservée pour un équipement ou une voie : la collectivité peut l'acquérir.", 'PLU, emplacement réservé', "Retirer l'emprise réservée du projet ou utiliser le droit de délaissement.");
+  const mix = gpu.prescriptions.filter(p => /mixit[ée] sociale|logements? (?:locatifs? )?sociaux|L\.?\s?151-15|L\.?\s?151-41.?4|servitude de mixit|SMS/i.test(`${p.properties.libelle} ${p.properties.txt}`));
+  if (mix.length) {
+    const pc = /(\d{2})\s?%/.exec(mix.map(p => `${p.properties.libelle} ${p.properties.txt}`).join(' '))?.[1];
+    add('Règlement', 'majeur', `Secteur de mixité sociale${pc ? ` : ${pc} % de logements sociaux` : ''}`, `Le plan impose une part de logements sociaux dans les programmes${pc ? ` (${pc} %, souvent au-delà d'un seuil de logements ou de surface)` : ' (taux à lire dans le règlement)'}. Ces logements se vendent à un bailleur à prix encadré : le bilan baisse.`, 'PLU, prescription de mixité sociale', rules.logementSocial ? `Le bilan en tient compte (${rules.logementSocial} % vendus à un bailleur).` : "Saisir le taux dans l'onglet Règles pour qu'il entre dans le bilan.");
+  }
   const oap = gpu.prescriptions.filter(p => /OAP|orientation/i.test(`${p.properties.libelle} ${p.properties.txt}`));
   if (oap.length) add('Règlement', 'mineur', "Périmètre d'OAP", "Le projet doit être compatible avec les orientations d'aménagement du secteur (accès, densité, espaces verts).", 'PLU, OAP', "Lire l'OAP : elle impose souvent l'implantation ou les accès.");
 
@@ -60,11 +85,16 @@ export function analyse(ctx) {
   if (linImpl.length) add('Règlement', 'majeur', `Règle d'implantation dessinée sur le plan : ${[...new Set(linImpl.map(p => p.properties.libelle))].join(', ')}`,
     "Le plan de zonage fixe ici une marge de recul, un alignement ou un polygone d'implantation qui s'impose en plus du règlement écrit.", 'PLU, prescription graphique',
     "Reporter la ligne du plan sur le relevé de géomètre avant d'esquisser.");
-  const autres = gpu.prescriptions.filter(p => !remarq.includes(p) && !linImpl.includes(p) && !papag.includes(p) && !er.includes(p) && !ebc.includes(p) && !/OAP|orientation/i.test(libP(p)));
+  const autres = gpu.prescriptions.filter(p => !remarq.includes(p) && !linImpl.includes(p) && !papag.includes(p) && !er.includes(p) && !ebc.includes(p) && !mix.includes(p) && !/OAP|orientation/i.test(libP(p)));
   for (const p of autres) add('Règlement', /inconstructib/i.test(libP(p)) ? 'majeur' : 'mineur', `Prescription du plan : ${p.properties.libelle || 'type ' + p.properties.typepsc}`,
     /inconstructib/i.test(libP(p)) ? "Zone où le plan interdit de construire : elle est retirée de la surface constructible." : "À lire dans le règlement : elle peut ajouter une condition sur ce terrain.", `PLU, prescription ${p.properties.typepsc || ''}`);
-  for (const i of gpu.infos || []) add('Annexes', /bruit|PEB|exposition/i.test(i.properties.libelle || '') ? 'majeur' : 'mineur', `Information du PLU : ${i.properties.libelle || 'type ' + i.properties.typeinf}`,
-    "Périmètre reporté en annexe du PLU (ZAC, droit de préemption, bruit, archéologie…) qui peut ajouter une procédure ou une contrainte.", `PLU, information ${i.properties.typeinf || ''}`, "Ouvrir l'annexe correspondante dans l'onglet Contraintes.");
+  for (const i of gpu.infos || []) {
+    const l = i.properties.libelle || 'type ' + i.properties.typeinf;
+    const g = /PEB|exposition au bruit|a[ée]rodrome/i.test(l) ? 'majeur' : /bruit|arch[ée]olog|ZAC|carri[eè]re|mine|risque|pollu/i.test(l) ? 'mineur' : 'info';
+    add('Annexes', g, `Information du PLU : ${l}`,
+      /bruit/i.test(l) ? "Voie bruyante classée : isolation acoustique renforcée des façades exposées." : /arch[ée]olog/i.test(l) ? "Zone de présomption archéologique : le préfet peut prescrire un diagnostic, qui retarde le chantier." : /pr[ée]emption/i.test(l) ? "Droit de préemption urbain : la commune peut acheter le terrain à la place de l'acquéreur. Simple formalité le plus souvent." : /ZAC/i.test(l) ? "Zone d'aménagement concerté : participation financière ou cahier des charges de l'aménageur." : "Périmètre reporté en annexe du PLU, qui peut ajouter une procédure.",
+      `PLU, information ${i.properties.typeinf || ''}`, g === 'info' ? '' : "Ouvrir l'annexe correspondante dans l'onglet Contraintes.");
+  }
 
   // Voisinage particulier : cimetière
   const cim = (ctx.cimetieres || [])[0];
@@ -100,12 +130,18 @@ export function analyse(ctx) {
   // --- Agent servitudes et patrimoine ---
   const types = new Set(gpu.sup.map(s => (s.properties.suptype || '').toUpperCase()));
   const sup = t => gpu.sup.filter(s => (s.properties.suptype || '').toUpperCase() === t);
-  if (types.has('AC1')) add('Patrimoine', 'majeur', `Abords de monument historique : ${[...new Set(sup('AC1').map(s => s.properties.nomsuplitt))].slice(0, 3).join(', ')}`,
+  const ac1 = sup('AC1').filter(s => !/disparu/i.test(s.properties.nomsuplitt || '')); // monument détruit : la servitude reste parfois au plan
+  if (ac1.length) add('Patrimoine', 'majeur', `Abords de monument historique : ${[...new Set(ac1.map(s => s.properties.nomsuplitt))].slice(0, 3).join(', ')}`,
     "Avis de l'Architecte des Bâtiments de France obligatoire : façades, matériaux et hauteurs peuvent être imposés, et le délai d'instruction est allongé.", 'Servitude AC1, Géoportail de l\'Urbanisme',
     "Consulter l'ABF en amont, sur esquisse, avant de figer le projet.");
-  if (types.has('AC2') || types.has('AC4')) add('Patrimoine', 'majeur', 'Site classé, inscrit ou site patrimonial remarquable', "Contraintes architecturales fortes, avis de l'ABF ou autorisation spéciale.", 'Servitude AC2/AC4', "Prévoir un architecte habitué au secteur et une concertation amont.");
+  const psmv = gpu.docs.some(d => /PSMV/i.test(d.du_type || '')) || /sauvegard|PSMV/i.test(`${gpu.details?.title || ''} ${long}`);
+  if (types.has('AC4') || psmv) add('Patrimoine', 'majeur', psmv ? 'Secteur sauvegardé (plan de sauvegarde et de mise en valeur)' : 'Site patrimonial remarquable',
+    `Accord de l'Architecte des Bâtiments de France obligatoire.${psmv ? " Dans un PSMV, chaque immeuble est classé sur le plan : un immeuble « à conserver » ne peut pas être démoli, seulement restauré." : ''}${[...new Set(sup('AC4').map(s => s.properties.nomsuplitt).filter(Boolean))].slice(0, 1).map(n => ` (${n})`).join('')}`, psmv ? 'PSMV, Géoportail de l\'urbanisme' : 'Servitude AC4',
+    psmv ? "Lire la légende du PSMV pour cet immeuble : en général réhabilitation ou surélévation encadrée, pas de démolition." : "Prévoir un architecte habitué au secteur et une présentation à l'ABF sur esquisse.");
+  if (types.has('AC2')) { const cl = sup('AC2').some(s => /class/i.test(s.properties.nomsuplitt || '')) && !sup('AC2').some(s => /inscrit/i.test(s.properties.nomsuplitt || ''));
+    add('Patrimoine', cl ? 'majeur' : 'mineur', cl ? 'Site classé' : 'Site inscrit', cl ? "Toute modification de l'aspect des lieux demande une autorisation spéciale du ministre ou du préfet." : "Avis simple de l'ABF sur les travaux : contraintes d'aspect, rarement un refus.", `Servitude AC2${sup('AC2')[0]?.properties.nomsuplitt ? ` : ${sup('AC2')[0].properties.nomsuplitt}` : ''}`, "Soigner l'insertion paysagère et consulter l'ABF sur esquisse."); }
   if (types.has('T5')) add('Servitudes', 'majeur', "Plan d'exposition au bruit d'un aérodrome", "La construction de logements peut être interdite ou limitée selon la zone du PEB, avec isolation renforcée.", 'Servitude T5', "Vérifier la zone (A, B, C ou D) du PEB et privilégier d'autres destinations si besoin.");
-  if (types.has('PM1')) add('Risques', 'majeur', 'Plan de prévention des risques', "Un PPR s'applique : selon la zone (rouge ou bleue), la construction est interdite ou soumise à prescriptions.", 'Servitude PM1', "Lire le règlement du PPR et situer la parcelle sur son zonage.");
+  for (const ppr of pprTypes(gpu.sup)) add('Risques', ppr.gravite, ppr.titre, ppr.detail, `Servitude PM1${ppr.nom ? ` : ${ppr.nom}` : ''}`, ppr.parade, { ppr: ppr.type });
   if (types.has('I4')) add('Servitudes', 'mineur', 'Ligne électrique', "Distances de sécurité à respecter près des conducteurs.", 'Servitude I4', "Implanter le bâti en dehors du couloir de la ligne.");
   if (types.has('EL7')) add('Servitudes', 'mineur', "Servitude d'alignement", "Une partie du terrain peut être frappée d'alignement le long de la voie.", 'Servitude EL7', "Vérifier le plan d'alignement avant de fixer la façade sur rue.");
 
@@ -115,7 +151,8 @@ export function analyse(ctx) {
   if (c && c.dist <= 50) add('Eau', c.dist <= rules.reculCoursEau ? 'majeur' : 'mineur', `Cours d'eau à ${c.dist} m : ${c.nom}`,
     `Le règlement retenu impose ${rules.reculCoursEau} m de recul aux berges. ${c.permanent ? 'Écoulement permanent.' : 'Écoulement intermittent : il peut être sec une partie de l\'année et déborder en orage.'}`,
     'BD TOPO, tronçons hydrographiques', "Garder une bande libre le long du cours d'eau et éviter les sous-sols de ce côté.");
-  if ((risques.azi || []).length) add('Eau', 'majeur', `Zone inondable connue : ${risques.azi.map(a => a.nom).join(', ')}`, "Un atlas des zones inondables couvre ce secteur : plancher bas surélevé et pas de sous-sol habitable à prévoir.", 'Géorisques, atlas des zones inondables', "Situer précisément la parcelle sur la carte de l'aléa et caler le rez-de-chaussée au-dessus des plus hautes eaux.");
+  const inondAdresse = (risques.adresse || []).some(x => /inond/i.test(x.libelle) && /existant|concern|fort|moyen/i.test(x.adresse || ''));
+  if ((risques.azi || []).length) add('Eau', inondAdresse || (c && c.dist <= 50) ? 'majeur' : 'mineur', `Zone inondable connue : ${risques.azi.map(a => a.nom).join(', ')}`, "Un atlas des zones inondables couvre ce secteur : plancher bas surélevé et pas de sous-sol habitable à prévoir.", 'Géorisques, atlas des zones inondables', "Situer précisément la parcelle sur la carte de l'aléa et caler le rez-de-chaussée au-dessus des plus hautes eaux.");
 
   // --- Agent relief ---
   if (ter) {
@@ -126,13 +163,19 @@ export function analyse(ctx) {
 
   // --- Agent risques et sols ---
   // --- Ruissellement : arrêtés CatNat, rapport à l'adresse, relief, études publiques ---
+  const ru = ctx.ruiss;
   const cn = (risques.catnat || []).filter(x => /inond|coul|boue|ruissel/i.test(x.risque));
-  if (cn.length) add('Eau', cn.length >= 2 || cn.some(x => /boue/i.test(x.risque)) ? 'majeur' : 'mineur', `${cn.length} arrêté(s) de catastrophe naturelle « ${cn[0].risque.toLowerCase()} » sur la commune`,
-    `Événements reconnus : ${cn.slice(0, 4).map(x => x.debut).join(', ')}${cn.length > 4 ? ' et avant' : ''}. Le ruissellement est un phénomène connu ici : il faut le localiser par rapport au terrain.`,
-    'Géorisques, arrêtés CatNat (GASPAR)', "Demander en mairie l'emprise des coulées passées et caler le plancher bas au-dessus du terrain naturel, sans sous-sol.");
+  if (cn.length) {
+    const mer = cn.some(x => /submersion|vagues|chocs m[ée]caniques|mar[ée]e/i.test(x.risque));
+    const boueSeule = cn.every(x => /boue/i.test(x.risque) && !/inondation/i.test(x.risque));
+    const recents = cn.filter(x => +x.debut.slice(-4) >= new Date().getFullYear() - 15).length;
+    const quoi = mer ? 'submersion marine ou inondation' : boueSeule ? 'coulées de boue' : 'inondation ou coulée de boue';
+    add('Eau', recents >= 2 || (cn.length >= 3 && (ru?.traverse || ru?.axeProche || inondAdresse)) ? 'majeur' : 'mineur', `${cn.length} arrêté(s) de catastrophe naturelle (${quoi}) sur la commune`,
+      `Événements reconnus : ${cn.slice(0, 4).map(x => x.debut).join(', ')}${cn.length > 4 ? ' et avant' : ''}${recents ? `, dont ${recents} dans les 15 dernières années` : ''}. Ils concernent la commune, pas forcément ce terrain : il faut les localiser.`,
+      'Géorisques, arrêtés CatNat (GASPAR)', mer ? "Demander la cote de référence marine (PPR littoral ou porter à connaissance) et caler le plancher habitable au-dessus." : boueSeule ? "Demander en mairie l'emprise des coulées passées, protéger le côté amont et caler les seuils au-dessus du terrain naturel." : "Demander en mairie les rues touchées lors de ces événements ; si le terrain l'a été, plancher bas surélevé et pas de sous-sol.");
+  }
   const nappe = (risques.adresse || []).find(x => /nappe/i.test(x.libelle));
   if (nappe && /existant/i.test(nappe.adresse || '')) add('Eau', 'mineur', 'Remontée de nappe possible à cette adresse', "Le rapport Géorisques signale un risque de remontée de nappe : caves et sous-sols peuvent être inondés.", 'Géorisques, rapport « mes risques »', 'Éviter les sous-sols ou prévoir un cuvelage.');
-  const ru = ctx.ruiss;
   if (ru?.traverse) add('Eau', 'majeur', `Un axe de ruissellement traverse le terrain (bassin amont ≈ ${String(ru.axeProche.bassin_ha).replace('.', ',')} ha)`, "Calculé sur le relief : l'eau de pluie converge vers un talweg qui passe sur le terrain.", 'RGE ALTI (IGN), calcul des écoulements', "Laisser ce passage libre (jardin, noue), implanter les bâtiments de part et d'autre et surélever les seuils.");
   else if (ru?.axeProche) add('Eau', 'mineur', `Axe de ruissellement à ${ru.axeProche.distance} m du terrain`, "Calculé sur le relief : un talweg passe tout près, l'eau peut déborder vers le terrain lors d'un orage.", 'RGE ALTI (IGN), calcul des écoulements', 'Vérifier sur place le sens des écoulements et protéger le côté exposé.');
   if (ru?.cuvetteProche) add('Eau', 'mineur', 'Point bas (cuvette) sur ou près du terrain', "L'eau peut y stagner après un orage.", 'RGE ALTI (IGN), calcul des écoulements', "Ne pas implanter de logement au point bas, y prévoir un bassin ou une noue d'infiltration.");
@@ -142,7 +185,24 @@ export function analyse(ctx) {
   if (rga === '3') add('Risques', 'majeur', 'Argiles : exposition forte', "Retrait-gonflement des argiles : étude géotechnique obligatoire à la vente du terrain et fondations adaptées.", 'Géorisques, RGA', "Commander une étude G1 tôt et budgéter des fondations plus profondes.");
   else if (rga === '2') add('Risques', 'mineur', 'Argiles : exposition moyenne', "Étude géotechnique obligatoire à la vente du terrain, fondations à adapter.", 'Géorisques, RGA', "Commander une étude G1 avant l'offre.");
   if ((risques.cavites || []).length) add('Risques', 'majeur', `${risques.cavites.length} cavité(s) souterraine(s) à moins de 500 m`, "Carrières, caves ou effondrements possibles : sondages à prévoir.", 'Géorisques, cavités', "Faire réaliser des sondages avant de fixer l'implantation.");
-  if (/[45]/.test(risques.sismicite || '')) add('Risques', 'mineur', `Sismicité ${risques.sismicite}`, "Règles parasismiques renforcées pour la structure.", 'Géorisques, zonage sismique');
+  const sis = /(\d)/.exec(risques.sismicite || '')?.[1];
+  if (sis === '5') add('Risques', 'majeur', 'Sismicité 5 (forte)', "Règles parasismiques les plus exigeantes de France (Eurocode 8) : structure, fondations et hauteur en dépendent, avec un surcoût de structure sensible.", 'Géorisques, zonage sismique', "Associer un bureau d'études structure dès l'esquisse et budgéter le surcoût parasismique.");
+  else if (sis === '4') add('Risques', 'mineur', 'Sismicité 4 (moyenne)', "Règles parasismiques obligatoires pour les logements collectifs (Eurocode 8) : contrôle technique et attestation au dépôt du permis.", 'Géorisques, zonage sismique', "Prévoir l'attestation parasismique au permis et une structure régulière.");
+  else if (sis === '3') add('Risques', 'info', 'Sismicité 3 (modérée)', "Règles parasismiques pour les logements collectifs.", 'Géorisques, zonage sismique');
+  if (String(risques.radon) === '3') add('Risques', 'mineur', 'Potentiel radon élevé (catégorie 3)', "Le radon, gaz naturel du sous-sol, s'accumule dans les pièces basses : information obligatoire des acquéreurs et précautions de construction.", 'Géorisques (IRSN), potentiel radon', "Dalle étanche sur vide sanitaire ventilé et ventilation des pièces basses.");
+  for (const t of risques.techno || []) {
+    const ici = /existant|concern|pr[ée]sent/i.test(t.adresse || '') && !/non concern|inexistant|absent/i.test(t.adresse || '');
+    if (/pollution|sol/i.test(t.libelle)) add('Risques', ici ? 'mineur' : 'info', `Pollution des sols : ${ici ? 'site connu à cette adresse ou tout près' : 'sites connus sur la commune'}`, `${t.libelle} : ${t.adresse || t.commune || ''}. Ancienne activité industrielle ou artisanale (BASIAS, BASOL, secteurs d'information sur les sols).`, 'Géorisques, rapport « mes risques »', ici ? "Commander un diagnostic de pollution (étude historique puis sondages) avant l'offre, et budgéter l'évacuation des terres." : '');
+    else if (/canalisation|mati[eè]res dangereuses/i.test(t.libelle)) add('Risques', ici ? 'majeur' : 'info', `Canalisation de matières dangereuses ${ici ? 'à proximité du terrain' : 'sur la commune'}`, `${t.libelle} : ${t.adresse || t.commune || ''}. Gaz ou hydrocarbures sous pression : servitude d'utilité publique avec des distances où les immeubles sont limités.`, 'Géorisques, rapport « mes risques »', ici ? "Demander à l'exploitant la bande d'effets et vérifier la servitude I1 ou I3 au Géoportail." : '');
+    else if (/ICPE|install|industri|seveso|nucl[ée]aire|technolog/i.test(t.libelle) && ici) add('Risques', /seveso|PPRT|nucl/i.test(t.libelle) ? 'majeur' : 'mineur', `${t.libelle} à proximité`, `Statut à l'adresse : ${t.adresse}.`, 'Géorisques, rapport « mes risques »', "Vérifier le périmètre de danger (PPRT) et les nuisances.");
+  }
+  if (gpu.littoral) add('Règlement', 'majeur', 'Commune littorale : loi Littoral', "L'urbanisation nouvelle doit se faire en continuité des agglomérations et villages ; dans la bande des 100 m du rivage hors zone urbanisée, toute construction est interdite ; dans les espaces proches du rivage, l'extension doit rester limitée.", 'API Carto, communes littorales', "Situer le terrain par rapport au rivage (bande des 100 m, espaces proches) et à l'enveloppe urbaine existante.");
+  if (dom) {
+    add('Risques', 'mineur', 'Outre-mer : vents cycloniques', "Les règles de construction paracycloniques s'appliquent (toitures, menuiseries, ancrages).", 'Règles de construction outre-mer', "Prévoir les règles paracycloniques dans le chiffrage de la structure et des menuiseries.");
+    if (gpu.littoral) add('Règlement', 'mineur', 'Zone des 50 pas géométriques (à vérifier)', "Sur le littoral des Antilles, de la Réunion et de la Guyane, une bande d'environ 81 m depuis le rivage appartient en principe à l'État : on ne peut y construire qu'après cession ou autorisation.", 'Code général de la propriété des personnes publiques (L5111-1)', "Vérifier auprès de la DEAL que la parcelle est hors de la zone des 50 pas.");
+  }
+  const alt = ter?.zmin;
+  if (!dom && alt >= 700 || ['05', '73', '74'].includes(dep) && alt >= 500) add('Règlement', 'mineur', 'Loi Montagne probable (à vérifier)', `Terrain à ${fmt(alt)} m d'altitude : la commune est probablement en zone de montagne. L'urbanisation doit se faire en continuité des bourgs et hameaux existants, et les terres agricoles sont protégées.`, 'Altitude RGE ALTI, estimation à confirmer', "Vérifier le classement en zone de montagne et la continuité avec le bâti existant.");
 
   // --- Orchestrateur : croisements entre domaines ---
   const best = scen?.[0];
@@ -170,7 +230,13 @@ export function analyse(ctx) {
   const ex = ctx.existant;
   if (ex?.emprise > 0) {
     add('Existant', 'info', `Déjà bâti : environ ${fmt(ex.sdp)} m² de plancher`, `${fmt(ex.emprise)} m² au sol, ${ex.niveauxMax} niveau(x)${ex.hauteurMax ? `, ${fmt(ex.hauteurMax, 1)} m de haut` : ''}${ex.logements ? `, ${ex.logements} logement(s)` : ''}. Estimation : emprise × niveaux × 0,85.`, 'BD TOPO (IGN), bâtiments');
-    if (rules.ces > 0 && ex.emprise > parcelArea * rules.ces / 100 * 1.02) add('Existant', 'majeur', "Le bâti existant dépasse l'emprise autorisée",
+    // Immeuble collectif, ou bâti dense en usage : la maîtrise foncière devient le sujet (une maison seule se rachète d'un bloc)
+    const occupe = (ex.logements || 0) >= 2 || (ex.logements !== 1 && ex.emprise > 0.35 * parcelArea && ex.niveauxMax >= 3) || ((ex.usages || []).some(u => /Commercial|Tertiaire|Industriel/i.test(u)) && ex.sdp > 500);
+    if (occupe) add('Existant', 'majeur', `Terrain occupé${ex.logements ? ` : ${ex.logements} logements existants` : ` : ${fmt(ex.sdp)} m² de plancher existants`}`,
+      `Le terrain porte un immeuble en usage (${(ex.usages || []).join(', ').toLowerCase() || 'usage inconnu'}). Avant tout projet il faut maîtriser le foncier : copropriété à racheter en entier, locataires à reloger, commerces avec bail. C'est souvent ce qui décide, plus que le PLU.`,
+      'BD TOPO (IGN), bâtiments', psmv ? "Viser la réhabilitation de l'immeuble (et une surélévation si le PSMV l'autorise), pas la démolition." : "Viser d'abord la réhabilitation ou la surélévation ; la démolition-reconstruction suppose d'acheter tous les lots et de reloger.", { occupe: true });
+    if (psmv && occupe) add('Existant', 'majeur', 'Démolition exclue a priori (secteur sauvegardé)', "Dans un PSMV, les immeubles anciens sont presque tous à conserver : le scénario de construction neuve n'est qu'un calcul théorique.", 'PSMV', "Partir de l'immeuble existant : réhabilitation, changement de destination, surélévation si autorisée.", { psmv: true });
+    if (rules.ces > 0 && !/défaut|valeur type/i.test(rules.cesSource || '') && ex.emprise > parcelArea * rules.ces / 100 * 1.02) add('Existant', 'majeur', "Le bâti existant dépasse l'emprise autorisée",
       `${fmt(ex.emprise)} m² au sol aujourd'hui pour ${fmt(parcelArea * rules.ces / 100)} m² autorisés (${rules.ces} %). Une reconstruction devrait être plus petite au sol.`, 'BD TOPO + règlement (emprise)',
       "Garder le bâtiment et le réhabiliter ou le surélever : les travaux qui n'aggravent pas l'écart à la règle restent possibles. Une démolition-reconstruction perd ce droit acquis.");
     if (best && best.sdp < ex.sdp * 0.95) add('Existant', 'majeur', 'Démolir pour reconstruire ferait perdre de la surface',
@@ -185,7 +251,8 @@ export function analyse(ctx) {
     const cause = sr < 20
       ? `${larg ? `La parcelle est petite ou étroite (${fmt(parcelArea)} m², largeur moyenne d'environ ${fmt(larg)} m)${voies > 2 ? ', avec plusieurs côtés sur rue' : ''}. ` : ''}Une fois retirés les reculs retenus (${rules.reculVoie} m sur rue, ${rules.reculLimites} m sur les limites), il ne reste que ${fmt(sr)} m² au sol.`
       : `Après les reculs il reste ${fmt(sr)} m², mais les prescriptions du plan (espace boisé, emplacement réservé, zone inconstructible ou berges) en retirent l'essentiel : il reste ${fmt(sc)} m².`;
-    add('Implantation', ex?.emprise > 0 ? 'majeur' : 'bloquant', 'Aucun bâtiment neuf ne tient dans la parcelle avec ces règles',
+    if (nbDef >= 2) add('Implantation', 'mineur', 'Volume non calculé : règles non lues', `Avec les règles par défaut retenues, aucun bâtiment ne tient. Ce n'est pas une conclusion : il faut les vraies règles de la zone. ${cause}`, 'Moteur d\'implantation, règles par défaut', "Saisir les règles de la zone dans l'onglet Règles.", { fiabilite: true });
+    else add('Implantation', ex?.emprise > 0 ? 'majeur' : 'bloquant', 'Aucun bâtiment neuf ne tient dans la parcelle avec ces règles',
       `${cause} Le calcul suppose le terrain libre : il ne tient pas compte du bâti existant, qui peut être conservé.`,
       'Moteur d\'implantation, règles retenues',
       sr < 20 ? "Vérifier les reculs dans l'onglet Règles (beaucoup de PLU autorisent l'implantation sur limite ou à l'alignement), ou envisager un regroupement avec la parcelle voisine." : "Vérifier sur le plan de zonage l'emprise exacte de la prescription qui couvre le terrain.");
@@ -195,19 +262,48 @@ export function analyse(ctx) {
   return out.sort((a, b) => G[a.gravite] - G[b.gravite]);
 }
 
+// Plans de prévention des risques : le type se lit dans le nom de la servitude
+export function pprTypes(sup) {
+  const pm1 = (sup || []).filter(s => (s.properties.suptype || '').toUpperCase() === 'PM1');
+  if (!pm1.length) return [];
+  const T = [
+    ['inondation', /inond|crue|submersion|PPRI|PPRL|littora|ruissel|torrent/i, 'majeur', "Plan de prévention des risques d'inondation", "Selon la zone du PPR (rouge, bleue…), la construction est interdite ou soumise à une cote de plancher et à des interdictions (sous-sols).", "Situer la parcelle sur le zonage du PPR et relever la cote de référence."],
+    ['argiles', /argile|retrait|gonflement|s[ée]cheresse/i, 'mineur', 'Plan de prévention du risque argiles', "Le PPR impose des dispositions constructives (fondations profondes, chaînages, éloignement des arbres), pas d'interdiction de construire.", "Commander l'étude géotechnique G1 puis G2 et suivre les prescriptions du PPR."],
+    ['mouvement', /mouvement|glissement|[ée]boulement|chute|cavit|effondrement|falaise|terrain/i, 'majeur', 'Plan de prévention des mouvements de terrain', "Selon la zone, construction interdite ou soumise à une étude géotechnique et à des prescriptions.", "Situer la parcelle sur le zonage du PPR et commander une étude de sol adaptée."],
+    ['avalanche', /avalanche/i, 'majeur', 'Plan de prévention des risques avalanches', "En zone rouge, aucune construction nouvelle ; en zone bleue, façades et ouvertures renforcées côté pente.", "Situer la parcelle sur le zonage du PPR avant toute esquisse."],
+    ['incendie', /incendie|feux? de for[eê]t/i, 'majeur', 'Plan de prévention des risques incendie de forêt', "Débroussaillement, accès pompiers et parfois interdiction de construire selon la zone.", "Vérifier la zone du PPRIF et les obligations de débroussaillement."],
+    ['technologique', /technolog|PPRT|industri/i, 'majeur', 'Plan de prévention des risques technologiques', "Autour d'un site industriel : constructions interdites ou renforcées selon la zone.", "Situer la parcelle sur le zonage du PPRT."],
+    ['minier', /minier|mine/i, 'majeur', 'Plan de prévention des risques miniers', "Affaissements ou effondrements possibles : constructions encadrées.", "Situer la parcelle sur le zonage du PPRM."],
+    ['séisme', /s[ée]ism/i, 'mineur', 'Plan de prévention du risque sismique', "Règles de construction parasismiques renforcées.", "Associer un bureau d'études structure."],
+  ];
+  const out = [], vus = new Set();
+  for (const s of pm1) {
+    const nom = s.properties.nomsuplitt || '';
+    const t = T.find(x => x[1].test(nom));
+    const k = t ? t[0] : 'autre';
+    if (vus.has(k)) continue; vus.add(k);
+    out.push(t ? { type: k, nom, gravite: t[2], titre: t[3], detail: t[4], parade: t[5] }
+      : { type: 'autre', nom, gravite: 'majeur', titre: 'Plan de prévention des risques', detail: `Un PPR s'applique${nom ? ` (${nom})` : ''} : selon la zone, la construction est interdite ou soumise à prescriptions.`, parade: 'Lire le règlement du PPR et situer la parcelle sur son zonage.' });
+  }
+  return out;
+}
+
 // ---------- Bilan promoteur (compte à rebours) ----------
 export const DEFAULT_BILAN = {
   prixNeufM2: null, coutTravauxM2: 1900, shabRatio: 0.88, tailleLogement: 60,
   coutPlaceSousSol: 25000, partSousSol: 1, honorairesTech: 10, honorairesMOA: 5, commercialisation: 4, financier: 2,
   valeurTA: 892, tauxTA: 5, marge: 8, fraisAcquisition: 7.5,
+  prixSocialM2: 2300, // prix de vente HT d'un logement social à un bailleur (VEFA), €/m² habitable
 };
 
 export function bilan(sdp, rules, prixDVF, idf, p = {}) {
-  const P = { ...DEFAULT_BILAN, valeurTA: idf ? 1011 : 892, ...p };
+  const P = { ...DEFAULT_BILAN, valeurTA: idf ? 1011 : 892, ...Object.fromEntries(Object.entries(p).filter(([k, v]) => k in DEFAULT_BILAN && v != null)) };
   const prixNeuf = P.prixNeufM2 || (prixDVF?.appartementsNeufs?.median) || (prixDVF?.appartements?.median ? Math.round(prixDVF.appartements.median * 1.2) : null);
   if (!sdp || !prixNeuf) return null;
   const shab = sdp * P.shabRatio, nbLog = Math.max(1, Math.round(shab / P.tailleLogement));
-  const caTTC = shab * prixNeuf, caHT = caTTC / 1.2;
+  const partSoc = Math.min(100, Math.max(0, rules.logementSocial || 0)) / 100;
+  const shabSoc = shab * partSoc, shabLibre = shab - shabSoc;
+  const caTTC = shabLibre * prixNeuf + shabSoc * P.prixSocialM2 * 1.1, caHT = shabLibre * prixNeuf / 1.2 + shabSoc * P.prixSocialM2;
   const places = Math.ceil(nbLog * (rules.stationnement || 0));
   const travaux = sdp * P.coutTravauxM2 + places * P.partSousSol * P.coutPlaceSousSol;
   const honoTech = travaux * P.honorairesTech / 100;
@@ -216,8 +312,13 @@ export function bilan(sdp, rules, prixDVF, idf, p = {}) {
   const marge = caHT * P.marge / 100;
   const charge = caHT - marge - travaux - honoTech - ta - moa - com - fin;
   const prixTerrain = charge / (1 + P.fraisAcquisition / 100);
+  // Garde-fous : un bilan négatif ou démesuré ne se lit pas comme un prix
+  let alerte = null;
+  if (prixTerrain <= 0) alerte = 'non-rentable';
+  else if (p.parcelArea && prixTerrain / p.parcelArea > Math.max(3000, prixNeuf * 1.5)) alerte = 'improbable';
+  else if (p.reglesParDefaut) alerte = 'regles-defaut';
   return {
-    P, prixNeuf, shab, nbLog, places, caTTC, caHT, travaux, honoTech, ta, moa, com, fin, marge, charge, prixTerrain,
+    P, prixNeuf, shab, shabSoc, nbLog, places, caTTC, caHT, travaux, honoTech, ta, moa, com, fin, marge, charge, prixTerrain, alerte,
     prixSource: P.prixNeufM2 ? 'saisi' : prixDVF?.appartementsNeufs ? `médiane DVF des ventes en VEFA (${prixDVF.appartementsNeufs.n} ventes)` : `médiane DVF de l'ancien + 20 % (${prixDVF.appartements.n} ventes)`,
   };
 }
@@ -243,19 +344,22 @@ export async function aiSynthese(apiKey, dossier) {
 // Synthèse sans IA, à partir des constats
 export function localSynthese(constats, best, bil, ex) {
   const bloq = constats.filter(c => c.gravite === 'bloquant'), maj = constats.filter(c => c.gravite === 'majeur');
-  const verdict = bloq.length ? 'défavorable' : maj.length >= 3 ? 'difficile' : maj.length ? 'favorable sous conditions' : 'favorable';
+  const majV = maj.filter(c => !c.fiabilite); // la fiabilité des règles ne juge pas le terrain
+  const verdict = bloq.length ? 'défavorable' : majV.length >= 4 ? 'difficile' : majV.length ? 'favorable sous conditions' : 'favorable';
   const phr = [];
   if (bloq.length) phr.push(`Point bloquant : ${bloq[0].titre.toLowerCase()}.`);
   if (best && !bloq.length) phr.push(`On peut viser environ ${fmt(best.sdp)} m² de surface de plancher sur ${best.niveaux} niveaux.`);
   else if (best) phr.push(`Si ce point était levé, la géométrie permettrait environ ${fmt(best.sdp)} m² de surface de plancher.`);
   if (maj.length) phr.push(`${maj.length} point(s) majeur(s) à traiter, dont : ${maj.slice(0, 2).map(m => m.titre.toLowerCase()).join(' ; ')}.`);
   if (ex?.emprise > 0) phr.push(`Le terrain porte déjà environ ${fmt(ex.sdp)} m² de plancher${ex.logements ? ` (${ex.logements} logements)` : ''}.`);
-  if (bil?.prixTerrain > 0) phr.push(`Le bilan indicatif supporte un prix de terrain d'environ ${fmt(bil.prixTerrain / 1000)} k€.`);
+  if (bil?.alerte === 'non-rentable') phr.push("À ce prix de vente, l'opération n'est pas rentable : le bilan ne dégage aucune charge foncière.");
+  else if (bil?.alerte === 'improbable') phr.push('Le bilan donne un prix de terrain improbable : les règles retenues surestiment sans doute le volume.');
+  else if (bil?.prixTerrain > 0) phr.push(`Le bilan indicatif supporte un prix de terrain d'environ ${fmt(bil.prixTerrain / 1000)} k€${bil.alerte === 'regles-defaut' ? ' (sur des règles par défaut)' : ''}.`);
   return {
     verdict, synthese: phr.join(' '),
     points_forts: constats.filter(c => c.gravite === 'info').map(c => c.titre),
     points_faibles: [...bloq, ...maj].map(c => c.titre),
     conseils: constats.filter(c => c.parade).map(c => ({ conseil: c.parade, pourquoi: c.titre, source: c.source })),
-    verifications: constats.filter(c => /défaut|non lues/i.test(c.detail + c.titre)).map(c => c.titre),
+    verifications: constats.filter(c => c.fiabilite || /défaut|non lues|à vérifier/i.test(c.detail + c.titre)).map(c => c.titre),
   };
 }

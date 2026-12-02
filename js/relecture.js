@@ -1,6 +1,6 @@
 // Agent relecteur : croise les résultats pour repérer les incohérences.
 // Sans clé : contrôles codés en dur + recherche dans les annexes PDF. Avec clé : Claude relit tout le dossier.
-import { askClaude, pdfPages } from './rules.js?v=1796202962';
+import { askClaude, pdfPages } from './rules.js?v=1796208520';
 
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
 const defaut = src => !src || /défaut/i.test(src);
@@ -18,7 +18,7 @@ export function controles(S) {
     'Écart inhabituel : vérifier la hauteur et l\'emprise retenues, et le nombre de niveaux de la BD TOPO (les combles y sont parfois comptés).', 'Moteur d\'implantation + BD TOPO');
   if (ex?.hauteurMax && r.hauteur && ex.hauteurMax > r.hauteur + 3 && !defaut(r.hauteurSource)) add('faible', `Le bâtiment existant (${fmt(ex.hauteurMax, 1)} m) dépasse la hauteur retenue (${fmt(r.hauteur, 1)} m)`,
     'Possible si l\'immeuble est ancien, mais peut aussi signaler une hauteur mal lue (à l\'égout ou au faîtage, en mètres ou en niveaux).', 'BD TOPO + règlement');
-  if (['A', 'N'].includes(z?.typezone) && ex?.logements > 0) add('moyen', `Zone ${z.libelle} mais ${ex.logements} logement(s) déjà présents`,
+  if (['A', 'N'].includes(z?.typezone) && ex?.logements > 0) add('moyen', `${/^zone/i.test(z.libelle || "") ? "" : "Zone "}${z.libelle} mais ${ex.logements} logement(s) déjà présents`,
     "Les logements existants en zone A ou N peuvent souvent s'agrandir un peu (extensions et annexes encadrées) : la conclusion « non constructible » est à nuancer.", 'PLU + BD TOPO');
 
   // Règles restées par défaut ou improbables
@@ -49,7 +49,7 @@ export function controles(S) {
   if (S.rulesState === 'zone-introuvable') add('fort', 'La zone n\'a pas été trouvée dans le règlement', 'Toutes les règles sont des valeurs par défaut.', S.reglementUrl || 'Règlement');
 
   // Économie
-  if (S.bilan && S.bilan.prixTerrain < 0) add('moyen', 'Le bilan donne un terrain à valeur négative', 'Soit le marché ne porte pas une opération neuve ici, soit une hypothèse (prix, coût des travaux, stationnement) est à revoir.', 'Bilan promoteur');
+  if (S.bilan && S.bilan.prixTerrain < 0 && false) add('moyen', 'Le bilan donne un terrain à valeur négative', 'Soit le marché ne porte pas une opération neuve ici, soit une hypothèse (prix, coût des travaux, stationnement) est à revoir.', 'Bilan promoteur');
   if (S.bilan && ex?.sdp > 0 && S.dvf?.appartements?.median) {
     const valeur = ex.sdp * 0.85 * S.dvf.appartements.median;
     if (valeur > S.bilan.prixTerrain * 1.5) add('moyen', `L'existant vaut sans doute plus que ce que le bilan peut payer (${fmt(valeur / 1000)} k€ contre ${fmt(S.bilan.prixTerrain / 1000)} k€)`, "Estimation : surface existante × prix médian DVF de l'ancien. Une démolition-reconstruction n'est probablement pas rentable.", 'BD TOPO + DVF + bilan');

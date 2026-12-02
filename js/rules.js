@@ -19,7 +19,7 @@ export const DEFAULT_RULES = {
   pleineTerre: 20, pleineTerreSource: 'Valeur par défaut',
   stationnement: 1, stationnementSource: 'Valeur par défaut (1 place par logement)',
   reculCoursEau: 10, reculCoursEauSource: 'Valeur par défaut (berges)',
-  logementSocial: 0, logementSocialSource: '',
+  logementSocial: 0, logementSocialSource: 'Valeur par défaut (aucune obligation retenue)',
   prospectVoie: 0, prospectVoieAjout: 0, prospectVoieSource: "Pas de règle de prospect sur rue retenue (0 = sans)",
   reculCimetiere: 0, reculCimetiereSource: 'Pas de règle particulière retenue',
   epaisseur: 13,
@@ -61,6 +61,35 @@ export function rnuRules(existant, cc) {
   };
 }
 
+// Tissu urbain dense (centre-ville, faubourg) : sans règle lue, on ne peut pas garder les reculs de banlieue.
+// Valeurs types : alignement sur rue, mitoyenneté, emprise libre, hauteur des voisins.
+export function estUrbainDense(zone, existant, parcelArea) {
+  const z = zone?.properties || {};
+  if (z.typezone && z.typezone !== 'U') return false;
+  const hs = (existant?.autour || []).map(f => f.properties.hauteur).filter(h => h >= 2.5 && h <= 60);
+  const moy = hs.length ? hs.reduce((a, b) => a + b, 0) / hs.length : 0;
+  const couvert = existant?.emprise && parcelArea ? existant.emprise / parcelArea : 0;
+  const lib = `${z.libelle || ''}`, long = `${z.libelong || ''}`;
+  const libDense = /^U(A|B|C|M|V|S|G|CM|CV|P)/i.test(lib) || /centre|centralit|ancien|historique|dense|faubourg|continu|mixte/i.test(long);
+  return (moy >= 10) || (couvert >= 0.5 && moy >= 7) || (libDense && moy >= 8) || z.typezone === 'U' && /secteur sauvegard|PSMV|patrimonial/i.test(long);
+}
+export function urbainRules(rules, existant) {
+  const hs = (existant?.autour || []).map(f => f.properties.hauteur).filter(h => h >= 2.5 && h <= 60).sort((a, b) => a - b);
+  const med = hs.length ? hs[Math.floor(hs.length / 2)] : null;
+  const H = med ? Math.min(30, Math.max(9, Math.round(med))) : 15;
+  const r = { ...rules };
+  const def = k => /^Valeur par défaut/.test(r[k + 'Source'] || '') || /défaut/.test(r[k + 'Source'] || '') && !/Lu |Article|p\. \d/.test(r[k + 'Source'] || '');
+  const tag = ' (tissu urbain dense, valeur type à vérifier dans le règlement)';
+  if (def('hauteur')) { r.hauteur = H; r.hauteurSource = `Hauteur des immeubles voisins : ${med ? `médiane ${String(Math.round(med * 10) / 10).replace('.', ',')} m sur ${hs.length} bâtiments (BD TOPO)` : 'non mesurée, 15 m retenus'}${tag}`; }
+  if (def('ces')) { r.ces = 0; r.cesSource = `Emprise non limitée${tag}`; }
+  if (def('reculVoie')) { r.reculVoie = 0; r.reculVoieSource = `À l'alignement de la rue${tag}`; }
+  if (def('reculLimites')) { r.reculLimites = 0; r.reculLimitesSource = `Sur les limites latérales (mitoyenneté)${tag}`; }
+  if (def('stationnement')) { r.stationnement = 0.5; r.stationnementSource = `0,5 place par logement${tag}`; }
+  if (def('pleineTerre')) { r.pleineTerre = 10; r.pleineTerreSource = `10 %${tag}`; }
+  r.urbain = true;
+  return r;
+}
+
 let pdfjsPromise;
 async function pdfjs() {
   pdfjsPromise ||= import(PDFJS).then(m => { m.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; return m; });
@@ -84,9 +113,25 @@ export async function pdfPages(url, onProgress) {
 // Pages qui concernent la zone (ex. "UCe1b" -> on cherche UCe1b, puis UCe1, puis UCe)
 export function zonePages(pages, label, max = 45) {
   const variants = [];
-  for (let l = label.length; l >= Math.min(2, label.length); l--) { const v = label.slice(0, l); if (!variants.includes(v)) variants.push(v); }
+  const min = label.length <= 2 ? label.length : 2;
+  for (let l = label.length; l >= min; l--) { const v = label.slice(0, l); if (!variants.includes(v)) variants.push(v); }
   // Les pages de sommaire citent toutes les zones : on les ignore
   const toc = pages.map(t => /sommaire|table des mati[eè]res/i.test(t) || (t.match(/\.{6,}|…{3,}/g) || []).length >= 4);
+  // 1. Un titre de zone (« Dispositions applicables à la zone Ubp », « ZONE UB », « Chapitre 3 - Zone UB ») sur une page hors sommaire
+  for (const v of variants) {
+    const ev = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const titre = new RegExp(`(?:dispositions\\s+(?:applicables|propres|particuli[eè]res)[^\\n]{0,30}?|r[eè]glement\\s+de\\s+la\\s+|chapitre\\s+[0-9IVX]+\\s*[-–:.]?\\s*|titre\\s+[0-9IVX]+\\s*[-–:.]?\\s*|^\\s*)(?:la\\s+)?zones?\\s+${ev}(?![A-Za-z0-9])`, 'im');
+    const debut = pages.findIndex((t, i) => { if (toc[i]) return false; const m = titre.exec(t.slice(0, 1500)); return m && m[0].endsWith(v); }); // le code de zone garde sa casse
+    if (debut < 0) continue;
+    // fin : prochain titre d'une autre zone qui ne commence pas par la variante
+    const autre = /(?:dispositions\s+(?:applicables|propres|particuli[eè]res)[^\n]{0,30}?|chapitre\s+[0-9IVX]+\s*[-–:.]?\s*|^\s*)(?:la\s+)?zones?\s+([A-Za-z][A-Za-z0-9]{0,7})(?![A-Za-z0-9])/im;
+    let fin = Math.min(pages.length - 1, debut + max - 1);
+    for (let i = debut + 1; i <= fin; i++) { const m = autre.exec(pages[i].slice(0, 1500)); if (m && !toc[i] && /^[A-Z]{1,3}[a-z0-9]*$/.test(m[1]) && !m[1].startsWith(v) && !v.startsWith(m[1])) { fin = i - 1; break; } }
+    if (fin - debut < 1 && v.length < label.length) continue; // une seule page pour une variante raccourcie : douteux
+    const texte = pages.slice(debut, fin + 1).map((t, k) => `\n[[page ${debut + k + 1}]]\n${t}`).join('');
+    return { variante: v, debut: debut + 1, fin: fin + 1, texte, par: 'titre' };
+  }
+  // 2. Sinon, les pages qui citent le plus la zone
   for (const v of variants) {
     const ev = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // un code court (A, N, U) ne se cherche qu'après le mot « zone » ou « secteur »
@@ -108,7 +153,7 @@ export function zonePages(pages, label, max = 45) {
     }
     if (debutZ > 0) { const pm = texte.slice(0, debutZ).match(/\[\[page \d+\]\]/g); texte = (pm ? pm[pm.length - 1] + '\n' : '') + texte.slice(debutZ, finZ > 0 ? finZ : undefined); }
     const pg = texte.match(/\[\[page (\d+)\]\]/g)?.map(x => +x.replace(/\D/g, '')) || [a + 1, b + 1];
-    return { variante: v, debut: pg[0], fin: pg[pg.length - 1], texte };
+    return { variante: v, debut: pg[0], fin: pg[pg.length - 1], texte, par: 'frequence' };
   }
   return null;
 }

@@ -1,9 +1,9 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796202962';
-import { plancheHTML, plan, axo, permisRecent } from './planche.js?v=1796202962';
-import { axeTexte } from './parti.js?v=1796202962';
+import { SOURCES, refTexte } from './data.js?v=1796208520';
+import { plancheHTML, plan, axo, permisRecent } from './planche.js?v=1796208520';
+import { axeTexte } from './parti.js?v=1796208520';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -28,7 +28,7 @@ export function reportHTML(S, level, img, h) {
   const verdictCls = /défavorable/.test(syn.verdict) ? 'rp-v-r' : /difficile|conditions/.test(syn.verdict) ? 'rp-v-o' : 'rp-v-g';
   html += page('Avis et parti d\'aménagement', `
     <div class="rp-avis"><div class="rp-verdict ${verdictCls}">${esc(syn.verdict)}</div>
-      <div><p class="rp-lead">${S.bloque ? `Zone ${esc(z?.libelle)} : construction neuve en principe interdite.` : reco ? `Environ ${fmt(reco.sdp)} m² de surface de plancher, ${reco.niveaux} niveaux (R+${reco.niveaux - 1}), ${reco.nbBlocs} bâtiment(s).` : 'Pas de construction neuve possible avec les règles retenues.'}</p>
+      <div><p class="rp-lead">${S.bloque ? `${/^zone/i.test(z?.libelle || "") ? "" : "Zone "}${esc(z?.libelle)} : construction neuve en principe interdite.` : reco ? `Environ ${fmt(reco.sdp)} m² de surface de plancher, ${reco.niveaux} niveaux (R+${reco.niveaux - 1}), ${reco.nbBlocs} bâtiment(s).` : 'Pas de construction neuve possible avec les règles retenues.'}</p>
       <p>${esc(syn.synthese)}</p></div></div>
     <div class="rp-cle">${esc(P.phrase_cle || '')} ${ia(P.source === 'claude')}</div>
     <div class="rp-2">
@@ -104,7 +104,8 @@ export function reportHTML(S, level, img, h) {
       ${row(`Marge (${b.P.marge} %)`, '− ' + k(b.marge))}
       ${row(`Travaux (${fmt(b.P.coutTravauxM2)} €/m², ${b.places} places)`, '− ' + k(b.travaux))}
       ${row('Honoraires, taxe d\'aménagement, gestion, frais', '− ' + k(b.honoTech + b.ta + b.moa + b.com + b.fin))}
-      ${row('<b>Prix maximum du terrain, hors frais</b>', `<b>${k(b.prixTerrain)}</b>`)}</table>
+      ${row('<b>Prix maximum du terrain, hors frais</b>', `<b>${b.alerte === 'non-rentable' ? 'non rentable à ce prix' : k(b.prixTerrain)}</b>`)}</table>
+      ${b.alerte === 'improbable' ? '<p class="src">Prix de terrain improbable : les règles retenues surestiment sans doute le volume.</p>' : b.alerte === 'regles-defaut' ? '<p class="src">Volume calculé sur des règles non lues : ordre de grandeur.</p>' : ''}
       <p class="src">Indicatif, hors démolition, dépollution et fondations spéciales. Marché DVF à 600 m${S.dvf?.appartements ? ` : appartements anciens ${fmt(S.dvf.appartements.median)} €/m² (${S.dvf.appartements.n} ventes)` : ''}${S.dvf?.appartementsNeufs ? `, neuf ${fmt(S.dvf.appartementsNeufs.median)} €/m²` : ''}.</p>` : '<p>Bilan impossible : pas de surface constructible ou pas de prix de référence.</p>'}` : ''}
     ${syn.conseils?.length ? `<h3>Conseils</h3><ul>${syn.conseils.slice(0, 8).map(c => `<li><b>${esc(c.conseil)}</b> ${esc(c.pourquoi)} <span class="src">${esc(c.source)}</span></li>`).join('')}</ul>` : ''}
     <h3>Relecture : points à vérifier</h3>

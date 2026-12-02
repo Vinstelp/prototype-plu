@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796202962';
-import * as Geo from './geo.js?v=1796202962';
-import * as R from './rules.js?v=1796202962';
-import * as A from './analysis.js?v=1796202962';
-import * as RL from './relecture.js?v=1796202962';
-import { reportHTML } from './report.js?v=1796202962';
-import * as PA from './parti.js?v=1796202962';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796202962';
-import { rechercheWeb } from './web.js?v=1796202962';
+import * as D from './data.js?v=1796208520';
+import * as Geo from './geo.js?v=1796208520';
+import * as R from './rules.js?v=1796208520';
+import * as A from './analysis.js?v=1796208520';
+import * as RL from './relecture.js?v=1796208520';
+import { reportHTML } from './report.js?v=1796208520';
+import * as PA from './parti.js?v=1796208520';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796208520';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796208520';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -98,12 +98,28 @@ $('#q').addEventListener('input', e => {
 });
 $('#q').addEventListener('keydown', e => {
   if (sugg.hidden) return;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; sugg.querySelectorAll('li').forEach((li, i) => li.classList.toggle('on', i === sel)); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; sugg.querySelectorAll('li[data-i]').forEach((li, i) => li.classList.toggle('on', i === sel)); }
   if (e.key === 'Enter' && sel >= 0) { e.preventDefault(); pick(items[sel]); }
   if (e.key === 'Escape') sugg.hidden = true;
 });
 sugg.addEventListener('mousedown', e => { const li = e.target.closest('li'); if (li) pick(items[+li.dataset.i]); });
-function pick(f) { sugg.hidden = true; $('#q').value = f.properties.label; analyseAt(...f.geometry.coordinates, f.properties.label); }
+function pick(f, tape) {
+  sugg.hidden = true; $('#q').value = f.properties.label;
+  if (f.properties.type === 'municipality') return communeSeule(f);
+  analyseAt(...f.geometry.coordinates, f.properties.label, tape ? D.confianceAdresse(tape, f) : null);
+}
+// Une commune seule ne désigne pas un terrain : on centre la carte et on demande de cliquer la parcelle
+function communeSeule(f) {
+  map.flyTo({ center: f.geometry.coordinates, zoom: 15.5, duration: 900 });
+  status(`<b>${esc(f.properties.city || f.properties.label)}</b> : c'est une commune, pas un terrain. Cliquez sur la parcelle à étudier sur la carte (zoomez pour voir le cadastre), ou tapez une adresse avec un numéro.`);
+}
+// Adresse incertaine : on montre les candidats au lieu de prendre le premier au hasard
+function candidats(v, fs, raisons) {
+  items = fs; sel = -1;
+  sugg.innerHTML = `<li class="hd" style="pointer-events:none;font-size:13px;color:#a24b20">Adresse incertaine (${esc(raisons.join(', '))}) : choisissez</li>` + fs.map((f, i) => `<li data-i="${i}">${esc(f.properties.label)} <span class="hint">${esc({ housenumber: 'adresse', street: 'voie', locality: 'lieu-dit', municipality: 'commune' }[f.properties.type] || '')}</span></li>`).join('');
+  sugg.hidden = false;
+  status(`Adresse incertaine pour « ${esc(v)} » : ${esc(raisons.join(', '))}. Choisissez dans la liste, ou cliquez la parcelle sur la carte.`);
+}
 $('#f').addEventListener('submit', async e => {
   e.preventDefault(); sugg.hidden = true;
   const v = $('#q').value.trim(); if (!v) return;
@@ -116,7 +132,11 @@ $('#f').addEventListener('submit', async e => {
       if (manque.length) throw new Error(`Parcelle${manque.length > 1 ? 's' : ''} introuvable${manque.length > 1 ? 's' : ''} : section ${ref.section.replace(/^0+/, '')} n° ${manque.map(n => parseInt(n, 10)).join(', ')}`);
       return run(D.fusion(ps), null, ps);
     }
-    const fs = await D.geocode(v, 1); if (!fs.length) throw new Error('Adresse introuvable'); pick(fs[0]);
+    const fs = await D.geocode(v, 6); if (!fs.length) throw new Error('Adresse introuvable');
+    const c = D.confianceAdresse(v, fs[0]);
+    if (c.commune && fs.filter(f => f.properties.type !== 'municipality').length === 0) return communeSeule(fs[0]);
+    if (!c.sur || c.commune) return candidats(v, fs, c.raisons);
+    pick(fs[0], v);
   } catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
 });
 
@@ -143,13 +163,14 @@ function status(html, pct) {
 }
 
 // ---------------- Pipeline ----------------
-async function analyseAt(lon, lat, label) {
+async function analyseAt(lon, lat, label, conf) {
   status('Recherche de la parcelle…');
   try {
     const p = await D.parcelAt(lon, lat, label ? 40 : 0); if (!p) throw new Error('Aucune parcelle cadastrale ici (voirie ou domaine public ?)');
     const approx = !turf.booleanPointInPolygon([lon, lat], p);
     const pr = run(p, label);
     if (approx) S.approx = true;
+    if (conf?.raisons?.length) S.adresseDoute = conf.raisons;
     await pr;
   }
   catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
@@ -223,6 +244,22 @@ function lancerWeb(id) {
       e => { if (S !== s0) return; S.webEtat = 'erreur'; S.webErr = e.message; if (S.gpu) render(); });
 }
 
+// Partie non prédéfinie : ce que l'analyse n'a pas su établir part en recherche ciblée (Exa), sans IA
+function lancerTrous(id) {
+  if (S.trousP) return;
+  const liste = trouverTrous(S);
+  S.trous = liste.map(t => ({ ...t, etat: 'en-cours', schema: undefined }));
+  if (!liste.length) return;
+  const s0 = S;
+  S.trousP = comblerTrous(exaCfg(), liste, r => { if (S !== s0) return; S.trous = S.trous.map(t => t.cle === r.cle ? { ...r, etat: 'ok' } : t); render(); })
+    .then(res => {
+      if (S !== s0 || id !== runId) return;
+      S.trous = res.map(r => ({ ...r, etat: r.erreur ? 'erreur' : 'ok' }));
+      const nr = reglesDuWeb(S.rules, S.trous.find(t => t.cle === 'regles'));
+      if (nr) { S.rules = nr; S.synthAI = null; recompute(); } else render();
+    });
+}
+
 // Périmètre d'attente de projet (L151-41 5°) : codé 05-07 dans le standard CNIG, ce n'est pas un emplacement réservé
 const isPAPAG = p => (p.properties.typepsc === '05' && p.properties.stypepsc === '07') || /constructibilit[ée] limit|attente de projet|L\.?\s?151-41/i.test(`${p.properties.libelle} ${p.properties.txt}`);
 // Un polygone d'inconstructibilité qui recouvre exactement le périmètre d'attente en est un doublon
@@ -244,7 +281,13 @@ function exclusions() {
   return ex;
 }
 
+// Ville dense : les valeurs par défaut (reculs de banlieue) faussent tout ; on prend les valeurs types du tissu
+function reglesUrbaines() {
+  if (!S.gpu || S.gpu.rnu || S.gpu.cc || S.rules.urbain) return;
+  if (R.estUrbainDense(S.zone, S.existant, S.parcelArea)) S.rules = R.urbainRules(S.rules, S.existant);
+}
 function recompute() {
+  reglesUrbaines();
   const r = S.rules;
   const ex = exclusions();
   S.buildable = Geo.footprintZone(S.parcel, S.edges, r, ex);
@@ -261,9 +304,9 @@ function recompute() {
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges });
+  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
-  S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
+  S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, { ...S.bilanP, parcelArea: S.parcelArea, reglesParDefaut: ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2 });
   S.synth = A.localSynthese(S.constats, S.picks[S.selIdx] || S.picks[0], S.bilan, S.existant);
   parti(); // second passage : le programme dépend du bilan
   try { S.controles = RL.controles(S); } catch (e) { S.controles = [{ gravite: 'faible', point: 'Contrôles interrompus', pourquoi: e.message, source: 'Relecteur' }]; }
@@ -274,9 +317,9 @@ function recompute() {
 async function readReglement(force) {
   const id = runId;
   if (S.gpu.cc) { S.rulesState = 'cc'; finish(); return; } // carte communale : pas de règlement écrit, RNU
-  if (!S.zone) { S.rulesState = S.gpu.rnu ? 'rnu' : 'pas-de-zone'; finish(); return; }
+  if (!S.zone) { S.rulesState = S.gpu.rnu ? 'rnu' : 'pas-de-zone'; recompute(); finish(); return; }
   const url = D.reglementUrl(S.zone, S.gpu.details);
-  if (!url) { S.rulesState = 'pas-de-pdf'; render(); finish(); return; }
+  if (!url) { S.rulesState = 'pas-de-pdf'; recompute(); finish(); return; }
   S.reglementUrl = url;
   try {
     if (!S.pages || force) {
@@ -285,7 +328,15 @@ async function readReglement(force) {
     }
     if (id !== runId) return;
     S.zp = R.zonePages(S.pages, S.zone.properties.libelle);
-    if (!S.zp) { S.rulesState = 'zone-introuvable'; render(); finish(); return; }
+    // Règlement découpé en plusieurs fichiers (livres, dispositions générales à part) : on essaie les autres pièces
+    if (!S.zp || S.pages.length < 3) {
+      for (const u of D.reglementFichiers(S.zone, S.gpu.details).filter(u => u !== url).slice(0, 6)) {
+        status(`Le règlement est en plusieurs fichiers : lecture de ${esc(decodeURIComponent(u.split('/').pop()))}…`, 70);
+        try { const pg = await R.pdfPages(u); const zp = R.zonePages(pg, S.zone.properties.libelle); if (zp) { S.pages = pg; S.zp = zp; S.reglementUrl = u; break; } } catch {}
+        if (id !== runId) return;
+      }
+    }
+    if (!S.zp) { S.rulesState = 'zone-introuvable'; recompute(); finish(); return; }
     const key = apiKey();
     if (key) {
       S.rulesState = 'ia'; render(); status(`Claude lit les pages ${S.zp.debut} à ${S.zp.fin} du règlement (zone ${esc(S.zone.properties.libelle)})…`, 80);
@@ -312,6 +363,7 @@ async function readReglement(force) {
 async function finish() {
   const id = runId;
   const key = apiKey();
+  lancerTrous(id);
   if (key && S.webP && !S.web) { status('Recherche web en cours, Claude attend ses résultats…', 90); await Promise.race([S.webP, new Promise(r => setTimeout(r, 45000))]); if (id !== runId) return; }
   if (key && (!S.synthAI || !S.partiIA)) {
     S.aiState = 'en-cours'; render(); status('Claude relie les constats et raisonne l\'implantation…', 92);
@@ -361,6 +413,7 @@ function dossier() {
     risques: S.risques,
     ruissellement_relief: S.ruiss && { axe_traverse: S.ruiss.traverse, axe_proche: S.ruiss.axeProche, cuvette_proche: S.ruiss.cuvetteProche },
     etudes_publiques: S.etudes,
+    trous_combles: (S.trous || []).filter(t => t.reponse).map(t => ({ sujet: t.titre, pourquoi: t.pourquoi, reponse: t.reponse, sources: t.sources })),
     recherche_web: S.web && { elements: S.web.elements, recherches_ciblees: S.web.recherches.map(r => ({ sujet: r.sujet, resultats: r.resultats.map(x => ({ titre: x.titre, url: x.url, date: x.date, extrait: x.extrait.slice(0, 300) })) })) },
     permis_deposes: S.permis?.ici?.map(x => ({ type: x.type, nature: x.nature, date: x.date, etat: x.etat, logements: x.logements, surface_m2: x.surfHab || x.surfLoc })),
     patrimoine_voisin: S.patrimoine?.map(x => ({ nom: x.nom, protection: x.libelle, distance_m: x.dist })),
@@ -408,17 +461,23 @@ function vSynthese() {
   const ai = S.synthAI ? '<span class="tag">Analyse Claude</span>' : S.aiState === 'en-cours' ? '<span class="tag">Claude analyse…</span>' : '<span class="tag">Synthèse automatique</span>';
   return `
   <div class="card"><h2>${(S.membres?.length || 1) > 1 ? `${S.membres.length} parcelles` : 'Parcelle'} ${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}${S.label ? ` · ${esc(S.label)}` : ''}</h2>
-    ${S.approx ? `<p class="hint" style="margin:0 0 6px">Adresse sans numéro : la parcelle la plus proche du point de la rue a été retenue. Cliquez sur la bonne parcelle si ce n'est pas elle.</p>` : ''}
+    ${S.adresseDoute?.length ? `<p class="err" style="margin:0 0 6px">Adresse à confirmer : ${esc(S.adresseDoute.join(', '))}. Cliquez sur la bonne parcelle si ce n'est pas elle.</p>` : S.approx ? `<p class="hint" style="margin:0 0 6px">Adresse sans numéro : la parcelle la plus proche du point de la rue a été retenue. Cliquez sur la bonne parcelle si ce n'est pas elle.</p>` : ''}
     <p class="hint" style="margin:0 0 8px">${S.ajout ? '<b>Cliquez sur la carte</b> sur une parcelle pour l\'ajouter (ou la retirer). ' : ''}<button class="ghost" id="btnAjout">${S.ajout ? 'Terminer la sélection' : 'Ajouter ou retirer des parcelles voisines'}</button>${(S.membres?.length || 1) > 1 ? ` Terrain de ${fmt(S.parcelArea)} m² au total.` : ''}</p>
-    <div class="huge">${S.bloque ? `Zone ${esc(z.libelle)} : non constructible` : s ? `${fmt(s.sdp)} m²` : 'Non constructible en l\'état'}</div>
-    <div class="hint" style="margin-top:2px">${S.bloque ? `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'} : construction neuve en principe interdite.${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}` : s ? `de surface de plancher possible, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s)` : ''}</div>
+    ${(() => {
+      const nomZ = `${/^zone/i.test(z?.libelle || '') ? '' : 'Zone '}${z?.libelle || ''}`;
+      const psmv = S.constats.some(c => c.psmv), occ = S.constats.some(c => c.occupe), defRegles = S.constats.some(c => c.fiabilite && c.gravite !== 'info');
+      if (S.bloque) return `<div class="huge">${esc(nomZ)} : non constructible</div><div class="hint" style="margin-top:2px">Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'} : construction neuve en principe interdite.${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}</div>`;
+      if (psmv && S.existant?.sdp) return `<div class="huge">Réhabilitation : ≈ ${fmt(S.existant.sdp)} m²</div><div class="hint" style="margin-top:2px">Immeuble existant en secteur sauvegardé : on part de l'existant (restauration, surélévation si le PSMV l'autorise).${s ? ` Le neuf (${fmt(s.sdp)} m²) n'est qu'un calcul théorique.` : ''}</div>`;
+      if (!s) return defRegles ? `<div class="huge">Volume non calculé</div><div class="hint" style="margin-top:2px">Les règles de la zone n'ont pas été lues : saisissez-les dans l'onglet Règles.</div>` : `<div class="huge">Non constructible en l'état</div>`;
+      return `<div class="huge">${defRegles ? '≈ ' : ''}${fmt(s.sdp)} m²</div><div class="hint" style="margin-top:2px">de surface de plancher possible, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s)${defRegles ? ', sur des règles non lues : ordre de grandeur' : ''}${occ ? `. Terrain occupé (${S.existant?.logements ? S.existant.logements + ' logements' : fmt(S.existant?.sdp) + ' m² existants'}) : la maîtrise du foncier passe avant.` : ''}</div>`;
+    })()}
     <p style="margin:10px 0 0"><span class="verdict ${vClass(syn.verdict)}">${esc(syn.verdict)}</span> ${ai}</p>
     <dl class="kv" style="margin-top:10px"><dt>Terrain</dt><dd>${fmt(S.parcelArea)} m²</dd>
     <dt>Déjà construit</dt><dd>${S.existant?.emprise ? `${fmt(S.existant.emprise)} m² au sol, ${S.existant.niveauxMax} niveau(x), environ ${fmt(S.existant.sdp)} m² de plancher${S.existant.logements ? `, ${S.existant.logements} logement(s)` : ''}` : S.existant ? 'terrain nu (BD TOPO)' : 'inconnu'}</dd>
     <dt>Zone</dt><dd>${z ? `${esc(z.libelle)} (${esc(S.gpu.docs[0]?.du_type || '')})` : S.gpu.rnu ? 'RNU' : '—'}</dd>
     ${s ? `<dt>Emprise au sol</dt><dd>${fmt(s.emprise)} m² (${fmt(100 * s.emprise / S.parcelArea)} %)</dd>` : ''}
     ${S.ter ? `<dt>Relief</dt><dd>pente ${fmt(S.ter.pente, 1)} %, l'eau va vers ${esc(S.ter.sensEauTexte)}</dd>` : ''}
-    ${S.bilan ? `<dt>Prix max du terrain</dt><dd><b>${fmt(S.bilan.prixTerrain / 1000)} k€</b> (bilan indicatif)</dd>` : ''}
+    ${S.bilan ? `<dt>Prix max du terrain</dt><dd>${bilanTxt(S.bilan)}</dd>` : ''}
     <dt>Règles</dt><dd>${esc(rulesBadge())}</dd></dl>
   </div>
   <div class="card"><h2>Synthèse</h2><p style="margin:0">${esc(syn.synthese)}</p></div>
@@ -431,6 +490,7 @@ function vSynthese() {
 }
 
 const GR = { fort: 'majeur', moyen: 'mineur', faible: 'info' };
+const bilanTxt = b => b.alerte === 'non-rentable' ? '<b>non rentable à ce prix</b> (le bilan ne dégage pas de charge foncière)' : b.alerte === 'improbable' ? `<b>chiffre improbable</b> (${fmt(b.prixTerrain / 1000)} k€) : les règles retenues surestiment sans doute le volume` : `<b>${fmt(b.prixTerrain / 1000)} k€</b> (bilan indicatif${b.alerte === 'regles-defaut' ? ', sur des règles non lues' : ''})`;
 function vRelecture() {
   const ia = S.relIA, ctrl = S.controles || [], ann = (S.annexes || []).filter(a => a.extraits?.length);
   const liste = ia ? ia.doutes : ctrl;
@@ -440,6 +500,26 @@ function vRelecture() {
     ${liste.map(d => `<div class="f ${GR[d.gravite] || 'mineur'}"><div class="t">${esc(d.point)}</div><div class="d">${esc(d.pourquoi)}</div>${d.a_faire ? `<div class="p">${esc(d.a_faire)}</div>` : ''}<div class="s">${esc(d.source)}</div></div>`).join('')}
     ${ann.length ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:14px">Mentions trouvées dans les annexes du PLU (${ann.reduce((n, a) => n + a.extraits.length, 0)})</summary>${ann.map(a => a.extraits.map(x => `<div class="f info"><div class="t">${esc(x.quoi)} · ${esc(annexeNom(a.doc))}, p. ${x.page}</div><div class="d">« ${esc(x.texte)} »</div><div class="s"><a href="${esc(a.url)}" target="_blank" rel="noopener">Ouvrir l'annexe</a></div></div>`).join('')).join('')}</details>` : ''}
     <p class="hint">${S.relState === 'annexes' ? 'Lecture des annexes en cours…' : S.relState === 'ia' ? 'Claude relit le dossier…' : `${(S.annexes || []).filter(a => a.lu).length} annexe(s) lue(s) sur ${(S.annexes || []).length}.`}${S.relErr ? ` Relecteur Claude indisponible : ${esc(S.relErr)}` : ''}${!apiKey() ? ' Avec une clé Claude, un relecteur IA croise aussi tout le dossier.' : ''}</p></div>`;
+}
+
+function vTrous() {
+  const T = S.trous || [];
+  if (!T.length) return '';
+  const lien = u => { try { return `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(new URL(u).hostname.replace(/^www\./, ''))}</a>`; } catch { return ''; } };
+  const corps = t => {
+    if (t.etat === 'en-cours') return '<div class="d load">Recherche ciblée en cours…</div>';
+    if (t.erreur) return `<div class="d err">Recherche impossible : ${esc(t.erreur)}</div>`;
+    const o = t.reponse || {};
+    if (t.cle === 'regles') {
+      if (!o.zone_trouvee) return '<div class="d">Rien de fiable trouvé sur le web pour cette zone : les valeurs restent à saisir.</div>';
+      const v = (x, u) => typeof x === 'number' && x >= 0 ? `${fmt(x, 1)}${u}` : '—';
+      return `<div class="d">${esc(o.resume || '')}</div><div class="d">Vocation : ${esc(o.vocation || '—')} · logements : ${esc(o.logements_autorises || '—')} · hauteur ${v(o.hauteur_m, ' m')} · emprise ${o.emprise_pct === 0 ? 'non réglementée' : v(o.emprise_pct, ' %')} · recul rue ${v(o.recul_voie_m, ' m')} · limites ${v(o.recul_limites_m, ' m')} · stationnement ${v(o.stationnement_par_logement, '/logt')} · social ${v(o.logement_social_pct, ' %')}</div><div class="p">Reprises dans l'onglet Règles là où rien n'avait été lu, marquées « lu sur le web ».</div>`;
+    }
+    return `<div class="d"><b>${esc(o.reponse || 'inconnu')}</b> : ${esc(o.explication || '')}</div>`;
+  };
+  return `<div class="card"><h2>Trous comblés par recherche ciblée <span class="tag">Exa · sans IA</span></h2>
+    <p class="hint" style="margin:0 0 6px">Ce que l'analyse n'a pas pu établir avec les sources officielles part en recherche web ciblée. À vérifier dans la source.</p>
+    ${T.map(t => `<div class="f ${t.reponse?.zone_trouvee || ['oui', 'non', 'en partie'].includes(t.reponse?.reponse) ? 'info' : 'mineur'}"><div class="t">${esc(t.titre)} <span class="hint">(${esc(t.pourquoi)})</span></div>${corps(t)}${t.sources?.length ? `<div class="s">${t.sources.map(lien).join(' · ')}${t.cout ? ` · ${fmt(t.cout, 3)} $` : ''}</div>` : ''}</div>`).join('')}</div>`;
 }
 
 function vWeb() {
@@ -474,7 +554,7 @@ function vRegles() {
     <p style="margin:4px 0 8px">${esc(d?.title || S.gpu.docs[0].grid_title)}</p>
     <dl class="kv"><dt>Dernière procédure</dt><dd>${esc(d?.typeproc_title || '—')}</dd><dt>Publié le</dt><dd>${esc(d?.publicationDate?.slice(0, 10) || '—')}</dd></dl>`
       : `<p>${S.gpu.rnu ? 'Commune au règlement national d\'urbanisme (RNU).' : "Aucun document publié sur le Géoportail de l'Urbanisme."}</p>`}
-    ${z ? `<p style="margin:10px 0 0"><b>Zone ${esc(z.libelle)}</b> : ${esc(z.libelong || '')}</p>` : ''}
+    ${z ? `<p style="margin:10px 0 0"><b>${/^zone/i.test(z.libelle || "") ? "" : "Zone "}${esc(z.libelle)}</b> : ${esc(z.libelong || '')}</p>` : ''}
     ${S.reglementUrl ? `<p style="margin:6px 0 0"><a href="${esc(S.reglementUrl)}" target="_blank" rel="noopener">Règlement de la zone (PDF)</a>${S.zp ? ` · pages ${S.zp.debut} à ${S.zp.fin} analysées` : ''}</p>` : ''}
     ${links ? `<ul class="l" style="margin-top:6px">${links}</ul>` : ''}
   </div>
@@ -487,6 +567,7 @@ function vRegles() {
       ${!apiKey() ? '<button class="ghost" id="btnKey2">Ajouter une clé Claude</button>' : ''}
     </div>
   </div>
+  ${vTrous()}
   ${S.rules.interdits?.length ? `<div class="card"><h2>Destinations interdites dans la zone</h2><ul class="l">${S.rules.interdits.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}`;
 }
 
@@ -496,6 +577,7 @@ function vContraintes() {
   const r = S.risques;
   return `
   ${Object.entries(groups).map(([d, l]) => `<div class="card"><h2>${esc(d)}</h2>${l.map(fItem).join('')}</div>`).join('')}
+  ${vTrous()}
   ${vWeb()}
   ${vPermis()}
   ${vAnnexes()}
@@ -558,16 +640,17 @@ function vImplantation() {
     <p class="hint">Méthode : la parcelle est réduite des reculs (rue, limites, cours d'eau, espaces boisés), puis remplie de bâtiments de ${fmt(S.rules.epaisseur)} m d'épaisseur espacés selon la règle de distance. On garde la meilleure orientation, et des variantes qui réduisent le terrassement ou laissent passer l'eau. Surface de plancher = emprise × niveaux × 0,9. Le calcul suppose le terrain libéré : le bâti existant${S.existant?.emprise ? ` (${fmt(S.existant.emprise)} m² au sol)` : ''} est comparé dans l'onglet Synthèse.</p></div>`;
 }
 
-const BILAN_FIELDS = [['prixNeufM2', 'Prix de vente neuf (€/m² habitable)'], ['coutTravauxM2', 'Coût des travaux (€/m² SDP)'], ['coutPlaceSousSol', 'Coût d\'une place en sous-sol (€)'], ['partSousSol', 'Part des places en sous-sol (0 à 1)'], ['tauxTA', 'Taux communal de taxe d\'aménagement (%)'], ['marge', 'Marge visée (% du CA HT)']];
+const BILAN_FIELDS = [['prixNeufM2', 'Prix de vente neuf (€/m² habitable)'], ['prixSocialM2', 'Prix de vente des logements sociaux au bailleur (€ HT/m²)'], ['coutTravauxM2', 'Coût des travaux (€/m² SDP)'], ['coutPlaceSousSol', 'Coût d\'une place en sous-sol (€)'], ['partSousSol', 'Part des places en sous-sol (0 à 1)'], ['tauxTA', 'Taux communal de taxe d\'aménagement (%)'], ['marge', 'Marge visée (% du CA HT)']];
 function vBilan() {
   const b = S.bilan, d = S.dvf;
-  const mk = d?.appartements ? `Appartements anciens : médiane ${fmt(d.appartements.median)} €/m² (${d.appartements.n} ventes, ${fmt(d.appartements.p25)} à ${fmt(d.appartements.p75)})` : 'Pas assez de ventes d\'appartements autour';
+  const mk = D.horsDVF(S.parcel.properties.code_dep) ? "DVF ne couvre pas ce département (Alsace-Moselle, livre foncier, ou Mayotte) : saisissez un prix de vente ci-dessous." : d?.appartements ? `Appartements anciens : médiane ${fmt(d.appartements.median)} €/m² (${d.appartements.n} ventes, ${fmt(d.appartements.p25)} à ${fmt(d.appartements.p75)})` : `Moins de 10 ventes d'appartements autour${d?.peuDeVentes ? ` (${d.peuDeVentes})` : ''} : pas de prix de référence fiable, saisissez-en un ci-dessous.`;
   return `
   <div class="card"><h2>Marché (DVF, ventes depuis ${d?.depuis || '—'} à moins de 600 m)</h2><p style="margin:0;font-size:14px">${esc(mk)}${d?.appartementsNeufs ? `<br>Ventes en VEFA (neuf) : médiane ${fmt(d.appartementsNeufs.median)} €/m² (${d.appartementsNeufs.n} ventes)` : ''}${d?.maisons ? `<br>Maisons : médiane ${fmt(d.maisons.median)} €/m² (${d.maisons.n} ventes)` : ''}</p></div>
   ${b ? `<div class="card"><h2>Compte à rebours promoteur · scénario « ${esc(S.picks[S.selIdx].label)} »</h2>
     <table class="b">
       <tr><td>Surface habitable vendue (${fmt(b.nbLog)} logements)</td><td>${fmt(b.shab)} m²</td></tr>
       <tr><td>Prix de vente (${esc(b.prixSource)})</td><td>${fmt(b.prixNeuf)} €/m²</td></tr>
+      ${b.shabSoc ? `<tr><td>dont logements sociaux vendus à un bailleur (${fmt(S.rules.logementSocial)} %, ${fmt(b.P.prixSocialM2)} €/m² HT)</td><td>${fmt(b.shabSoc)} m²</td></tr>` : ''}
       <tr><td>Chiffre d'affaires HT</td><td>${fmt(b.caHT / 1000)} k€</td></tr>
       <tr><td>− Marge (${b.P.marge} %)</td><td>${fmt(b.marge / 1000)} k€</td></tr>
       <tr><td>− Travaux (dont ${b.places} places)</td><td>${fmt(b.travaux / 1000)} k€</td></tr>
@@ -575,8 +658,8 @@ function vBilan() {
       <tr><td>− Taxe d'aménagement</td><td>${fmt(b.ta / 1000)} k€</td></tr>
       <tr><td>− Gestion, commercialisation, frais financiers</td><td>${fmt((b.moa + b.com + b.fin) / 1000)} k€</td></tr>
       <tr><td>= Charge foncière admissible</td><td>${fmt(b.charge / 1000)} k€</td></tr>
-      <tr class="tot"><td>Prix maximum du terrain (hors frais)</td><td>${fmt(b.prixTerrain / 1000)} k€</td></tr>
-    </table><p class="hint">Bilan indicatif, hors démolition et dépollution. Méthode du compte à rebours : chiffre d'affaires moins marge et coûts.</p></div>` : '<div class="card"><p>Bilan impossible : pas de surface constructible ou pas de prix de référence. Saisissez un prix de vente ci-dessous.</p></div>'}
+      <tr class="tot"><td>Prix maximum du terrain (hors frais)</td><td>${b.alerte === 'non-rentable' ? 'non rentable à ce prix' : fmt(b.prixTerrain / 1000) + ' k€'}</td></tr>
+    </table>${b.alerte && b.alerte !== 'non-rentable' ? `<p class="err">${b.alerte === 'improbable' ? 'Prix de terrain improbable au regard de la surface du terrain : les règles retenues surestiment sans doute le volume. Vérifiez l\'onglet Règles.' : 'Volume calculé sur des règles non lues : bilan à refaire avec les vraies règles.'}</p>` : ''}<p class="hint">Bilan indicatif, hors démolition et dépollution. Méthode du compte à rebours : chiffre d'affaires moins marge et coûts.</p></div>` : '<div class="card"><p>Bilan impossible : pas de surface constructible ou pas de prix de référence. Saisissez un prix de vente ci-dessous.</p></div>'}
   <div class="card"><h2>Hypothèses</h2><div class="rules">${BILAN_FIELDS.map(([k, l]) => `<label for="b-${k}">${esc(l)}</label><input id="b-${k}" type="number" step="any" value="${esc(S.bilanP[k] ?? (k === 'prixNeufM2' ? (b?.prixNeuf ?? '') : A.DEFAULT_BILAN[k]))}" data-bilan="${k}">`).join('')}</div></div>`;
 }
 
