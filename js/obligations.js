@@ -2,20 +2,23 @@
 // Le règlement de zone ne dit pas tout : la part de logements sociaux est souvent dans les dispositions générales,
 // valable pour toutes les zones, avec un seuil (« à partir de 10 logements », « au-delà de 800 m² de surface de plancher »).
 
-const MOTS = /logements?\s+(?:locatifs?\s+)?sociaux|mixit[ée]\s+sociale|L\.?\s?151-15|\bPLAI\b|\bPLUS\b|bail r[ée]el solidaire|\bBRS\b|accession sociale|logements? aid[ée]s?|logements? conventionn[ée]s?/i;
+const MOTS = /logements?\s+(?:locatifs?\s+)?sociaux|mixit[ée]\s+sociale|L\.?\s?151-15|bail r[ée]el solidaire|accession sociale|logements? aid[ée]s?|logements? conventionn[ée]s?/i;
+const SIGLES = /\b(?:PLAI|PLUS|PLS|BRS)\b/; // sigles en capitales seulement (« plus de 5 places » n'en est pas un)
 const num = s => parseFloat(String(s).replace(',', '.'));
 
 // Phrases du règlement qui imposent une part sociale, avec le taux, le seuil et la page
-export function socialDansReglement(pages, zone) {
+export function socialDansReglement(pages, zone, plage) {
   const trouves = [];
-  (pages || []).forEach((t, i) => {
-    if (!MOTS.test(t) || /sommaire|table des mati[eè]res/i.test(t.slice(0, 400))) return;
-    const re = new RegExp(MOTS.source, 'gi');
-    let m;
-    while ((m = re.exec(t))) {
+  (pages || []).forEach((t0, i) => {
+    const t = t0.replace(/[’‘`]/g, "'");
+    if (!(MOTS.test(t) || SIGLES.test(t)) || /sommaire|table des mati[eè]res/i.test(t.slice(0, 400))) return;
+    const hits = [...t.matchAll(new RegExp(MOTS.source, 'gi')), ...t.matchAll(new RegExp(SIGLES.source, 'g'))].sort((a, b) => a.index - b.index);
+    let apres = -1;
+    for (const m of hits) {
+      if (m.index < apres) continue;
       const deb = Math.max(t.lastIndexOf('.', m.index - 1) + 1, m.index - 350), fin = Math.min(t.length, (t.indexOf('.', m.index + m[0].length) + 1 || t.length), m.index + 450);
       const phrase = t.slice(deb, fin).replace(/\s+/g, ' ').trim();
-      re.lastIndex = fin;
+      apres = fin;
       const pct = /(\d{2}(?:[,.]\d)?)\s?%/.exec(phrase);
       if (!pct && !/au moins|minimum|doit|doivent|imposé|obligat|comporter|affect/i.test(phrase)) continue;
       const sl = /(?:à partir de|au-delà de|de plus de|supérieur(?:e|s)? (?:ou égale?s? )?à|d'au moins|comprenant au moins|égal ou supérieur à|dès)\s(\d{1,3})\s?logements/i.exec(phrase) || /(\d{1,3})\s?logements\s(?:ou plus|et plus|minimum)/i.exec(phrase);
@@ -29,6 +32,7 @@ export function socialDansReglement(pages, zone) {
         pct: pct ? num(pct[1]) : null,
         seuilLogements: seuilLog ? +seuilLog[1] : null,
         seuilM2: seuilM2 ? +seuilM2[1].replace(/[\s.]/g, '') : null,
+        dansZone: !!plage && i + 1 >= plage.debut && i + 1 <= plage.fin,
         zoneCitee: zone && new RegExp(`(?:zones?|secteurs?)\\s[^.]{0,60}\\b${zone.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(phrase),
         toutes,
       });
@@ -38,9 +42,9 @@ export function socialDansReglement(pages, zone) {
   const vus = new Set();
   const uniques = trouves.filter(x => { const k = `${x.page}|${x.pct}|${x.seuilLogements}`; if (vus.has(k)) return false; vus.add(k); return true; });
   // le plus probable pour ce terrain : la zone citée, puis une règle générale, avec un taux
-  const rang = x => (x.zoneCitee ? 4 : 0) + (x.toutes ? 2 : 0) + (x.pct ? 2 : 0) + (x.seuilLogements || x.seuilM2 ? 1 : 0);
+  const rang = x => (x.dansZone ? 5 : 0) + (x.zoneCitee ? 4 : 0) + (x.toutes ? 2 : 0) + (x.pct ? 2 : 0) + (x.seuilLogements || x.seuilM2 ? 1 : 0);
   uniques.sort((a, b) => rang(b) - rang(a));
-  return { passages: uniques.slice(0, 6), retenu: uniques.find(x => x.pct && x.pct >= 10 && x.pct <= 100 && (x.zoneCitee || x.toutes)) || null };
+  return { passages: uniques.slice(0, 6), retenu: uniques.find(x => x.pct && x.pct >= 10 && x.pct <= 100 && (x.dansZone || x.zoneCitee || x.toutes)) || null };
 }
 
 // Commune soumise à l'article 55 de la loi SRU (art. L.302-5 du code de la construction et de l'habitation) :

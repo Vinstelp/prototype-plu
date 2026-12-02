@@ -1,13 +1,13 @@
-import * as D from './data.js?v=1796246912';
-import * as Geo from './geo.js?v=1796246912';
-import * as R from './rules.js?v=1796246912';
-import * as A from './analysis.js?v=1796246912';
-import * as RL from './relecture.js?v=1796246912';
-import { reportHTML, tableauBilans } from './report.js?v=1796246912';
-import * as PA from './parti.js?v=1796246912';
-import * as OB from './obligations.js?v=1796246912';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796246912';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796246912';
+import * as D from './data.js?v=1796247024';
+import * as Geo from './geo.js?v=1796247024';
+import * as R from './rules.js?v=1796247024';
+import * as A from './analysis.js?v=1796247024';
+import * as RL from './relecture.js?v=1796247024';
+import { reportHTML, tableauBilans } from './report.js?v=1796247024';
+import * as PA from './parti.js?v=1796247024';
+import * as OB from './obligations.js?v=1796247024';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796247024';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796247024';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -502,7 +502,7 @@ async function readReglement(force) {
 function lireSocial(pages0, url0) {
   try {
     const zl = S.zone?.properties?.libelle;
-    const a = OB.socialDansReglement(S.pages, zl), b = pages0 && pages0 !== S.pages ? OB.socialDansReglement(pages0, zl) : { passages: [], retenu: null };
+    const a = OB.socialDansReglement(S.pages, zl, S.zp ? { debut: S.zp.debut, fin: S.zp.fin } : null), b = pages0 && pages0 !== S.pages ? OB.socialDansReglement(pages0, zl) : { passages: [], retenu: null };
     const nomF = u => { try { return decodeURIComponent(u.split('/').pop()); } catch { return 'règlement'; } };
     a.passages.forEach(x => x.url = S.reglementUrl); b.passages.forEach(x => x.url = url0);
     const passages = [...a.passages, ...b.passages].slice(0, 8);

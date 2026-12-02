@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796246912';
+import { askClaude } from './rules.js?v=1796247024';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -128,8 +128,9 @@ export function analyse(ctx) {
       `Le règlement impose une part de logements sociaux dans les opérations. Ces logements se vendent à un bailleur à prix encadré, ce qui baisse le chiffre d'affaires. ${rules.logementSocialSource}`,
       `PLU, règlement p. ${soc?.retenu?.page || '?'}`, `Le bilan en tient compte${rules.logementSocialSeuil ? ` dès ${rules.logementSocialSeuil} logements` : ''}. Rencontrer tôt un bailleur social pour caler le prix de vente.`);
   else if (!mix.length && !(rules.logementSocial > 0) && soc?.passages?.length)
-    add('Programme', 'mineur', 'Le règlement parle de logements sociaux sans taux lisible pour cette zone',
-      `Passage repéré p. ${soc.passages.slice(0, 3).map(x => x.page).join(', ')} : « ${soc.passages[0].phrase.slice(0, 260)}… »`, 'PLU, règlement', "Lire ces pages : une part sociale ou un seuil peuvent s'appliquer au projet.");
+    { const ail = soc.passages.filter(x => x.pct >= 10), x0 = ail[0] || soc.passages[0];
+      add('Programme', 'mineur', ail.length ? `Le règlement impose ${x0.pct} % de logements sociaux dans d'autres zones` : 'Le règlement parle de logements sociaux sans taux lisible pour cette zone',
+        `${ail.length ? `Repéré hors des pages de cette zone (p. ${[...new Set(ail.map(x => x.page))].slice(0, 4).join(', ')}) : la règle ne s'applique a priori pas ici, mais elle dit la politique de la commune, qui la reprendra sans doute à l'ouverture ou à la révision. ` : `Passage repéré p. ${soc.passages.slice(0, 3).map(x => x.page).join(', ')}. `}« ${x0.phrase.slice(0, 260)}… »`, 'PLU, règlement', "Lire ces pages pour confirmer qu'aucune part sociale ne s'applique au projet."); }
   if (sru && !sru.erreur) {
     const qui = `${sru.commune} compte ${sru.population?.toLocaleString('fr-FR')} habitants${sru.epci ? ` et fait partie de ${sru.epci} (${sru.populationEpci?.toLocaleString('fr-FR')} habitants${sru.plusGrande ? `, dont ${sru.plusGrande.nom} avec ${sru.plusGrande.population.toLocaleString('fr-FR')}` : ''})` : ''}.`;
     const effet = "Une commune soumise doit atteindre 20 ou 25 % de logements sociaux. Si elle est en retard, elle demande souvent une part sociale aux opérations privées. Si elle est carencée (arrêté du préfet), toute opération de plus de 12 logements ou de plus de 800 m² de plancher doit compter au moins 30 % de logements locatifs sociaux (code de la construction et de l'habitation, art. L.111-24), et le préfet exerce le droit de préemption.";
