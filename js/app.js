@@ -1,9 +1,11 @@
-import * as D from './data.js?v=1796196135';
-import * as Geo from './geo.js?v=1796196135';
-import * as R from './rules.js?v=1796196135';
-import * as A from './analysis.js?v=1796196135';
-import * as RL from './relecture.js?v=1796196135';
-import { reportHTML } from './report.js?v=1796196135';
+import * as D from './data.js?v=1796196641';
+import * as Geo from './geo.js?v=1796196641';
+import * as R from './rules.js?v=1796196641';
+import * as A from './analysis.js?v=1796196641';
+import * as RL from './relecture.js?v=1796196641';
+import { reportHTML } from './report.js?v=1796196641';
+import * as PA from './parti.js?v=1796196641';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796196641';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -179,11 +181,19 @@ function recompute() {
   S.surfReculs = (() => { const z = ex.length ? Geo.footprintZone(S.parcel, S.edges, r, []) : S.buildable; return z ? turf.area(z) : 0; })();
   S.allScen = Geo.scenarios(S.parcel, S.buildable, r, S.ter, S.voies);
   S.picks = Geo.pickScenarios(S.allScen, S.ter);
+  // Parti d'aménagement : implantation conseillée et pourquoi (ajoutée aux scénarios si elle est nouvelle)
+  const parti = () => {
+    try { S.parti = PA.partiLocal(S); } catch (e) { S.parti = null; console.warn(e); }
+    if (S.parti?.reco && S.parti.recoIdx < 0) { S.picks.push({ ...S.parti.reco, label: 'Parti recommandé', cle: 'parti' }); S.parti.recoIdx = S.picks.length - 1; }
+  };
+  parti();
+  if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
   S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
-  S.synth = A.localSynthese(S.constats, S.picks[0], S.bilan, S.existant);
+  S.synth = A.localSynthese(S.constats, S.picks[S.selIdx] || S.picks[0], S.bilan, S.existant);
+  parti(); // second passage : le programme dépend du bilan
   try { S.controles = RL.controles(S); } catch (e) { S.controles = [{ gravite: 'faible', point: 'Contrôles interrompus', pourquoi: e.message, source: 'Relecteur' }]; }
   drawScenario();
   render();
@@ -229,11 +239,15 @@ async function readReglement(force) {
 async function finish() {
   const id = runId;
   const key = apiKey();
-  if (key && !S.synthAI) {
-    S.aiState = 'en-cours'; render(); status('Claude relie les constats et cherche des parades…', 92);
-    try { S.synthAI = await A.aiSynthese(key, dossier()); S.aiState = 'ok'; }
-    catch (err) { S.aiState = 'erreur'; S.aiErr = err.message; }
+  if (key && (!S.synthAI || !S.partiIA)) {
+    S.aiState = 'en-cours'; render(); status('Claude relie les constats et raisonne l\'implantation…', 92);
+    const doss = dossier();
+    await Promise.all([
+      S.synthAI ? null : A.aiSynthese(key, doss).then(j => { S.synthAI = j; S.aiState = 'ok'; }).catch(err => { S.aiState = 'erreur'; S.aiErr = err.message; }),
+      S.partiIA || !S.parti ? null : PA.partiIA(key, doss, S.parti, S.picks).then(j => { S.partiIA = j; }).catch(err => { S.partiErr = err.message; }),
+    ]);
     if (id !== runId) return;
+    if (S.partiIA) recompute();
   }
   const secs = Math.round((new Date() - S.startedAt) / 1000);
   status(`Analyse terminée en ${secs} s.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''} Relecture en cours…`);
@@ -436,8 +450,12 @@ function vPermis() {
 
 function vImplantation() {
   if (!S.picks.length) return `<div class="card"><p>Aucune implantation possible avec les règles retenues : la zone constructible au sol est trop petite après les reculs. Vérifiez les reculs dans l'onglet Règles.</p></div>`;
-  const s = S.picks[S.selIdx];
+  const s = S.picks[S.selIdx], P = S.partiIA || S.parti;
   return `
+  ${P?.decisions?.length ? `<div class="card"><h2>Parti d'aménagement <span class="tag">${P.source === 'claude' ? 'Raisonnement Claude' : 'Raisonnement par règles'}</span></h2>
+    <p style="margin:0 0 8px;font-size:14px"><b>${esc(P.phrase_cle)}</b></p>
+    <ul class="l">${P.decisions.map(x => `<li><b>${esc(x.theme)}</b> : ${esc(x.decision)} <span class="hint">${esc(x.parce_que)}</span></li>`).join('')}</ul>
+    ${P.arbitrages?.length ? `<p class="hint">Arbitrage : ${P.arbitrages.map(esc).join(' ')}</p>` : ''}</div>` : ''}
   <div class="card"><h2>Scénarios testés (18 orientations, plusieurs décalages)</h2><div class="scen">
     ${S.picks.map((p, i) => `<button data-scen="${i}" class="${i === S.selIdx ? 'on' : ''}"><span class="n">${esc(p.label)}</span><span class="v">${fmt(p.sdp)} m²</span>
       <span class="m">${p.nbBlocs} bâtiment(s), axe à ${p.axeAz}° du nord, emprise ${fmt(p.emprise)} m²${S.ter && S.ter.pente >= 3 ? `, terrassement ≈ ${fmt(p.terrassement)} m³, ${p.barrageEau < 30 ? "l'eau passe entre les bâtiments" : p.barrageEau > 60 ? "fait barrage à l'eau" : "biais par rapport à la pente"}` : ''}</span></button>`).join('')}
@@ -473,27 +491,33 @@ function vBilan() {
 
 function vRapport() {
   return `<div class="card"><h2>Rapport de faisabilité</h2>
-    <p style="margin:0 0 10px;font-size:14px">Choisissez le niveau, puis imprimez ou enregistrez en PDF. Chaque règle et chaque contrainte cite sa source et la date de l'analyse.</p>
-    <div class="row" style="justify-content:flex-start">
-      <select id="lvl"><option value="decouverte">Découverte (1 à 2 pages)</option><option value="scan" selected>Scan (3 à 4 pages)</option><option value="pro">Pro (5 pages, scénarios et bilan)</option></select>
-      <button id="btnPrint">Imprimer / PDF</button>
+    <p style="margin:0 0 10px;font-size:14px">Le rapport suit la planche de Jean : une page de synthèse dessinée, puis une page qui raisonne l'implantation (ce qu'on observe, ce qu'on en déduit, pourquoi). ${S.partiIA ? 'Le raisonnement a été fait par Claude.' : apiKey() ? (S.partiErr ? `Claude n'a pas pu raisonner (${esc(S.partiErr)}) : raisonnement par règles.` : 'Claude raisonne l\'implantation…') : 'Sans clé IA, le raisonnement est fait par des règles simples. Ajoutez une clé pour un raisonnement plus fin.'}</p>
+    <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px">
+      <select id="lvl"><option value="planche">Planche de synthèse (1 page)</option><option value="decouverte">Découverte (planche et parti, 2 pages)</option><option value="scan" selected>Scan (4 pages)</option><option value="pro">Pro (5 pages, bilan promoteur)</option></select>
+      <button id="btnPrint">Imprimer / PDF</button><button id="btnApercu" class="ghost">Aperçu</button>
     </div>
     <ul class="l" style="margin-top:12px">
-      <li><b>Découverte</b> : constructible ou non, surface possible, zone, contraintes majeures.</li>
-      <li><b>Scan</b> : en plus, toutes les règles avec leurs articles et toutes les contraintes avec parades.</li>
-      <li><b>Pro</b> : en plus, les scénarios d'implantation comparés et le bilan promoteur.</li>
-    </ul></div>`;
+      <li><b>Planche</b> : plan des contraintes, enveloppe 3D, scénarios, vigilance, éléments à transmettre.</li>
+      <li><b>Découverte</b> : en plus, l'avis et le parti d'aménagement argumenté.</li>
+      <li><b>Scan</b> : en plus, la volumétrie, les scénarios comparés, les règles et contraintes avec parades.</li>
+      <li><b>Pro</b> : en plus, le bilan promoteur.</li>
+    </ul><div id="apercu"></div></div>`;
 }
 
 function bind() {
-  out.querySelectorAll('[data-rule]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S.rules[i.dataset.rule] = v; S.rules[i.dataset.rule + 'Source'] = 'Saisi à la main'; S.synthAI = null; recompute(); } });
+  out.querySelectorAll('[data-rule]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S.rules[i.dataset.rule] = v; S.rules[i.dataset.rule + 'Source'] = 'Saisi à la main'; S.synthAI = null; S.partiIA = null; S.selManuel = false; recompute(); } });
   out.querySelectorAll('[data-bilan]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); S.bilanP[i.dataset.bilan] = isNaN(v) ? undefined : v; recompute(); });
-  out.querySelectorAll('[data-scen]').forEach(b => b.onclick = () => { S.selIdx = +b.dataset.scen; recompute(); });
+  out.querySelectorAll('[data-scen]').forEach(b => b.onclick = () => { S.selIdx = +b.dataset.scen; S.selManuel = true; recompute(); });
   $('#btnRead')?.addEventListener('click', () => readReglement(false).then(() => {}));
   $('#btnKey2')?.addEventListener('click', () => $('#btnKey').click());
+  $('#btnApercu')?.addEventListener('click', async () => {
+    await plancheCSS();
+    $('#apercu').className = 'pl-apercu';
+    $('#apercu').innerHTML = reportHTML(S, $('#lvl').value, null, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom });
+  });
   $('#btnPrint')?.addEventListener('click', () => {
     let img = null; try { img = map.getCanvas().toDataURL('image/jpeg', 0.85); } catch {}
     $('#report').innerHTML = reportHTML(S, $('#lvl').value, img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom });
-    window.print();
+    plancheCSS().then(() => window.print());
   });
 }
