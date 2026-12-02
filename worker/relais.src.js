@@ -1,0 +1,231 @@
+// Relais du prototype PLU (Cloudflare Worker) : recherche Exa, appels Claude, agent vérificateur, journal des dossiers.
+// Le navigateur ne voit jamais aucune clé : elles sont des secrets du Worker.
+//
+// Protection : seul un vrai visiteur du site peut s'en servir.
+// 1. Le site passe un test Cloudflare Turnstile invisible et envoie le jeton à /pass.
+// 2. Le relais vérifie ce jeton (secret TURNSTILE_SECRET) et rend un laissez-passer signé, valable 1 heure.
+// 3. Chaque appel doit présenter ce laissez-passer (en-tête x-pass).
+//
+// Secrets (Settings > Variables and Secrets) : EXA_API_KEY, TURNSTILE_SECRET, ANTHROPIC_API_KEY, ADMIN_TOKEN.
+// Liaison KV (Settings > Bindings > KV namespace), nom de variable LOGS : journal des dossiers, quotas, identifiants de l'agent.
+// Variables facultatives : AGENT_BUDGET_CENTS (plafond par dossier, défaut 300 = 3 $), AGENT_MAX_PER_DAY (défaut 20),
+// CLAUDE_MAX_PER_DAY (appels Claude simples par jour, défaut 300).
+//
+// Fichier généré : la consigne de l'agent vient de agent/system-prompt.md (python3 agent/sync.py).
+
+const ORIGINES = ['https://vinstelp.github.io', 'http://localhost:8000', 'http://127.0.0.1:8000'];
+const TYPES = ['deep', 'deep-lite', 'auto', 'fast', 'lite', 'instant', 'neural', 'keyword'];
+const DUREE = 3600; // laissez-passer : 1 heure
+const API = 'https://api.anthropic.com';
+const VERSION = '2026-10-21';
+const BETA_AGENTS = 'managed-agents-2026-04-01';
+const MODELES = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
+
+const SYSTEM_PROMPT = __SYSTEM_PROMPT__;
+
+// Configuration de l'agent : créée une fois, mise à jour (nouvelle version) quand ce texte change
+const AGENT = {
+  name: 'Vérificateur de faisabilité PLU',
+  description: "Relit une pré-étude de faisabilité automatique, vérifie les faits aux sources officielles, corrige et complète.",
+  model: 'claude-opus-5-5',
+  system: SYSTEM_PROMPT,
+  tools: [{
+    type: 'agent_toolset_20260401',
+    default_config: { enabled: true, permission_policy: { type: 'auto' } },
+    configs: [{ name: 'web_search', enabled: true }, { name: 'web_fetch', enabled: true }],
+  }],
+  skills: [{ type: 'anthropic', skill_id: 'pdf' }],
+};
+const ENVIRONNEMENT = { name: 'prototype-plu', config: { type: 'cloud', networking: { type: 'unrestricted' } } };
+
+const enc = new TextEncoder();
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function signe(secret, texte) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64(await crypto.subtle.sign('HMAC', k, enc.encode(texte)));
+}
+async function passValide(secret, pass) {
+  const [exp, sig] = String(pass || '').split('.');
+  if (!exp || !sig || +exp < Date.now() / 1000) return false;
+  return sig === await signe(secret, 'pass:' + exp);
+}
+const empreinte = async t => b64(await crypto.subtle.digest('SHA-256', enc.encode(t))).slice(0, 16);
+const jour = () => new Date().toISOString().slice(0, 10);
+
+// Appel à l'API Claude (Managed Agents) avec la clé du Worker
+async function claude(env, chemin, { method = 'GET', corps } = {}) {
+  const r = await fetch(API + chemin, {
+    method,
+    headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': VERSION, 'anthropic-beta': BETA_AGENTS },
+    body: corps ? JSON.stringify(corps) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Claude ${r.status} : ${j.error?.message || 'erreur'}`);
+  return j;
+}
+
+// Agent et environnement : créés au premier usage, identifiants gardés dans le KV
+async function assurerAgent(env) {
+  const h = await empreinte(JSON.stringify(AGENT));
+  const cfg = JSON.parse(await env.LOGS.get('cfg:agent') || 'null') || {};
+  if (!cfg.env_id) cfg.env_id = (await claude(env, '/v1/environments', { method: 'POST', corps: ENVIRONNEMENT })).id;
+  if (!cfg.agent_id) { const a = await claude(env, '/v1/agents', { method: 'POST', corps: AGENT }); cfg.agent_id = a.id; cfg.version = a.version; cfg.hash = h; }
+  else if (cfg.hash !== h) { const a = await claude(env, `/v1/agents/${cfg.agent_id}`, { method: 'POST', corps: AGENT }); cfg.version = a.version; cfg.hash = h; }
+  await env.LOGS.put('cfg:agent', JSON.stringify(cfg));
+  return cfg;
+}
+
+async function quota(env, cle, max) {
+  const k = `quota:${cle}:${jour()}`;
+  const n = +(await env.LOGS.get(k) || 0);
+  if (n >= max) return false;
+  await env.LOGS.put(k, String(n + 1), { expirationTtl: 3 * 86400 });
+  return true;
+}
+
+// Dernier bloc ```json d'un message de l'agent
+function extraireJSON(t) {
+  const m = [...String(t || '').matchAll(/```json\s*([\s\S]*?)```/g)].pop();
+  try { return JSON.parse(m ? m[1] : t); } catch { return null; }
+}
+
+export default {
+  async fetch(req, env) {
+    const origine = req.headers.get('Origin') || '';
+    const autorise = ORIGINES.includes(origine);
+    const cors = {
+      'Access-Control-Allow-Origin': autorise ? origine : ORIGINES[0],
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'content-type, x-exa-key, x-pass, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access, x-stainless-arch, x-stainless-lang, x-stainless-os, x-stainless-package-version, x-stainless-runtime, x-stainless-runtime-version, x-stainless-retry-count, x-stainless-timeout, x-stainless-helper-method, x-admin',
+      'Access-Control-Max-Age': '86400',
+      'Vary': 'Origin',
+    };
+    const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { ...cors, 'content-type': 'application/json' } });
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    const url = new URL(req.url), chemin = url.pathname;
+
+    // Journal : lecture réservée à l'administrateur (en-tête x-admin = secret ADMIN_TOKEN), depuis n'importe où
+    if (chemin === '/logs' && req.method === 'GET') {
+      if (!env.ADMIN_TOKEN || req.headers.get('x-admin') !== env.ADMIN_TOKEN) return json({ error: 'accès refusé' }, 403);
+      if (!env.LOGS) return json({ error: 'stockage LOGS absent' }, 500);
+      const l = await env.LOGS.list({ prefix: 'log:', limit: Math.min(+url.searchParams.get('n') || 100, 1000), cursor: url.searchParams.get('cursor') || undefined });
+      const items = await Promise.all(l.keys.map(async k => JSON.parse(await env.LOGS.get(k.name) || 'null')));
+      return json({ items: items.filter(Boolean), cursor: l.list_complete ? null : l.cursor });
+    }
+
+    if (!autorise) return json({ error: 'origine non autorisée' }, 403);
+    if (req.method !== 'POST') return json({ error: 'méthode non autorisée' }, 405);
+
+    // Étape 1 : échange d'un jeton Turnstile contre un laissez-passer
+    if (chemin === '/pass') {
+      if (!env.TURNSTILE_SECRET) return json({ pass: null, protection: false });
+      const { token } = await req.json().catch(() => ({}));
+      const f = new FormData();
+      f.append('secret', env.TURNSTILE_SECRET); f.append('response', token || '');
+      const ip = req.headers.get('CF-Connecting-IP'); if (ip) f.append('remoteip', ip);
+      const v = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: f }).then(r => r.json()).catch(() => ({}));
+      if (!v.success) return json({ error: 'vérification Turnstile refusée' }, 403);
+      const exp = Math.floor(Date.now() / 1000) + DUREE;
+      return json({ pass: `${exp}.${await signe(env.TURNSTILE_SECRET, 'pass:' + exp)}`, exp });
+    }
+
+    if (env.TURNSTILE_SECRET && !await passValide(env.TURNSTILE_SECRET, req.headers.get('x-pass'))) return json({ error: 'laissez-passer manquant ou expiré' }, 401);
+
+    // ---- Recherche Exa ----
+    if (chemin === '/search') {
+      if (!env.EXA_API_KEY) return json({ error: 'clé Exa absente du relais' }, 500);
+      const corps = await req.json().catch(() => null);
+      if (!corps || typeof corps.query !== 'string' || corps.query.length > 2000) return json({ error: 'requête invalide' }, 400);
+      if (corps.type && !TYPES.includes(corps.type)) return json({ error: 'type de recherche non autorisé' }, 400);
+      corps.numResults = Math.min(+corps.numResults || 10, 10);
+      const r = await fetch('https://api.exa.ai/search', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.EXA_API_KEY }, body: JSON.stringify(corps) });
+      return new Response(r.body, { status: r.status, headers: { ...cors, 'content-type': r.headers.get('content-type') || 'application/json' } });
+    }
+
+    // ---- Journal de chaque analyse (sans IA) : de quoi construire la liste des recherches prédéfinies ----
+    if (chemin === '/log') {
+      if (!env.LOGS) return json({ ok: false, error: 'stockage LOGS absent' }, 200);
+      const corps = await req.json().catch(() => null);
+      const t = JSON.stringify(corps || {});
+      if (!corps || t.length > 60000) return json({ error: 'journal invalide' }, 400);
+      if (!await quota(env, 'log', 3000)) return json({ ok: false }, 429);
+      await env.LOGS.put(`log:${new Date().toISOString()}:a${Math.random().toString(36).slice(2, 8)}`, JSON.stringify({ type: 'analyse', date: new Date().toISOString(), resume: corps }));
+      return json({ ok: true });
+    }
+
+    if (!env.ANTHROPIC_API_KEY) return json({ error: 'clé Claude absente du relais' }, 500);
+
+    // ---- Appel Claude simple (lecture du règlement, synthèse, parti, relecture) : seule l'API Messages passe ----
+    if (chemin === '/claude/v1/messages') {
+      if (env.LOGS && !await quota(env, 'claude', +env.CLAUDE_MAX_PER_DAY || 300)) return json({ error: { message: "quota journalier d'appels Claude atteint" } }, 429);
+      const corps = await req.json().catch(() => null);
+      if (!corps || !MODELES.includes(corps.model)) return json({ error: { message: 'modèle non autorisé' } }, 400);
+      corps.max_tokens = Math.min(+corps.max_tokens || 4096, 32000);
+      const h = { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': req.headers.get('anthropic-version') || VERSION };
+      const beta = req.headers.get('anthropic-beta'); if (beta) h['anthropic-beta'] = beta;
+      const r = await fetch(API + '/v1/messages', { method: 'POST', headers: h, body: JSON.stringify(corps) });
+      return new Response(r.body, { status: r.status, headers: { ...cors, 'content-type': r.headers.get('content-type') || 'application/json' } });
+    }
+
+    if (!env.LOGS) return json({ error: 'stockage LOGS absent du relais' }, 500);
+
+    // ---- Agent vérificateur : démarrer un dossier ----
+    if (chemin === '/agent/start') {
+      const { dossier, resume } = await req.json().catch(() => ({}));
+      if (!dossier || JSON.stringify(dossier).length > 400000) return json({ error: 'dossier invalide' }, 400);
+      if (!await quota(env, 'agent', +env.AGENT_MAX_PER_DAY || 20)) return json({ error: "quota journalier de l'agent atteint" }, 429);
+      const cfg = await assurerAgent(env);
+      const cents = String(Math.max(50, +env.AGENT_BUDGET_CENTS || 300));
+      const s = await claude(env, '/v1/sessions', {
+        method: 'POST', corps: {
+          agent: { type: 'agent', id: cfg.agent_id, version: cfg.version }, environment_id: cfg.env_id,
+          title: String(resume?.titre || 'Dossier').slice(0, 120),
+          budget: { type: 'limit', max_list_cost: { amount: cents, currency: 'USD' } },
+          initial_events: [{ type: 'user.message', content: [{ type: 'text', text: `Voici le dossier produit par le site. Vérifie-le selon ta méthode.\n\n${JSON.stringify(dossier)}` }] }],
+        },
+      });
+      const cle = `log:${new Date().toISOString()}:${s.id}`;
+      await env.LOGS.put(`sess:${s.id}`, cle);
+      await env.LOGS.put(cle, JSON.stringify({ type: 'agent', session: s.id, debut: new Date().toISOString(), agent_version: cfg.version, statut: 'en cours', resume: resume || null, dossier }));
+      return json({ session: s.id, budget_usd: +cents / 100 });
+    }
+
+    // ---- Agent : où en est-il ? (le site interroge toutes les quelques secondes) ----
+    if (chemin === '/agent/poll') {
+      const { session } = await req.json().catch(() => ({}));
+      if (!/^sesn_[A-Za-z0-9]+$/.test(session || '')) return json({ error: 'session invalide' }, 400);
+      const cle = await env.LOGS.get(`sess:${session}`);
+      if (!cle) return json({ error: 'session inconnue' }, 404);
+      const evts = [];
+      let page = null;
+      for (let i = 0; i < 20; i++) {
+        const j = await claude(env, `/v1/sessions/${session}/events${page ? `?page=${encodeURIComponent(page)}` : ''}`);
+        evts.push(...(j.data || []));
+        if (!j.next_page) break; page = j.next_page;
+      }
+      // Personne ne surveille : un appel d'outil en attente de validation est refusé
+      const enAttente = evts.filter(e => (e.type === 'agent.tool_use' || e.type === 'agent.mcp_tool_use') && e.evaluated_permission === 'ask');
+      const repondus = new Set(evts.filter(e => e.type === 'user.tool_confirmation').map(e => e.tool_use_id));
+      const aRefuser = enAttente.filter(e => !repondus.has(e.id));
+      if (aRefuser.length) await claude(env, `/v1/sessions/${session}/events`, { method: 'POST', corps: { events: aRefuser.map(e => ({ type: 'user.tool_confirmation', tool_use_id: e.id, result: 'deny', deny_message: 'Session sans surveillance : appel non validé. Continue sans.' })) } });
+      const etapes = evts.filter(e => e.type === 'agent.tool_use').map(e => ({ outil: e.name, quoi: String(e.input?.query || e.input?.url || e.input?.command || e.input?.file_path || '').slice(0, 160) }));
+      const messages = evts.filter(e => e.type === 'agent.message').map(e => (e.content || []).filter(c => c.type === 'text').map(c => c.text).join(''));
+      const usage = [...evts].reverse().find(e => e.type === 'session.usage');
+      const idle = [...evts].reverse().find(e => e.type === 'session.status_idle' || e.type === 'session.status_terminated' || e.type === 'session.status_running');
+      const stop = idle?.type === 'session.status_idle' ? idle.stop_reason?.type : idle?.type === 'session.status_terminated' ? 'terminated' : null;
+      const fini = stop === 'end_turn' || stop === 'budget_reached' || stop === 'terminated';
+      const resultat = fini ? extraireJSON(messages[messages.length - 1]) : null;
+      const cout = usage?.list_cost ? +usage.list_cost.amount / 100 : null;
+      if (fini) {
+        const log = JSON.parse(await env.LOGS.get(cle) || '{}');
+        if (log.statut === 'en cours') {
+          Object.assign(log, { statut: resultat ? 'terminé' : stop === 'budget_reached' ? 'plafond atteint' : 'sans résultat', fin: new Date().toISOString(), cout_usd: cout, resultat, etapes: etapes.length, recherches: etapes.filter(e => /web/.test(e.outil)).map(e => e.quoi) });
+          await env.LOGS.put(cle, JSON.stringify(log));
+        }
+      }
+      return json({ statut: fini ? (resultat ? 'terminé' : stop) : 'en cours', etapes: etapes.slice(-12), nb_etapes: etapes.length, cout_usd: cout, resultat, dernier_message: fini && !resultat ? messages[messages.length - 1]?.slice(0, 2000) : null });
+    }
+
+    return json({ error: 'chemin non autorisé' }, 404);
+  },
+};

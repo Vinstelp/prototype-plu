@@ -1,4 +1,4 @@
-import { lireBande } from './rules.js?v=1796235038';
+import { lireBande } from './rules.js?v=1796235344';
 // Recherche web (Exa) : une passe « deep » large sur l'adresse, puis 2 à 4 recherches ciblées
 // sur ce qu'elle signale et sur ce que le site a repéré. Exa refuse les appels directs depuis un
 // navigateur (CORS) : on passe par un relais (Cloudflare Worker, voir worker/exa-relais.js).
@@ -50,8 +50,7 @@ async function jetonTurnstile() {
 
 // Laissez-passer du relais : obtenu une fois par heure grâce au test anti-robot
 let pass = null;
-async function laissezPasser(cfg, neuf) {
-  if (cfg.cle) return null; // clé du visiteur : pas besoin
+export async function laissezPasser(cfg, neuf) {
   if (!neuf && pass && pass.exp > Date.now() / 1000 + 60) return pass.pass;
   if (!neuf) { try { const p = JSON.parse(sessionStorage.getItem('exaPass')); if (p?.exp > Date.now() / 1000 + 60) { pass = p; return p.pass; } } catch {} }
   const token = TURNSTILE_SITEKEY ? await jetonTurnstile() : '';

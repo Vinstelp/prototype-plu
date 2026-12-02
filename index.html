@@ -17,7 +17,6 @@
   <header>
     <div class="top">
       <a class="logo" href="./" aria-label="Compara PLU, accueil"><svg viewBox="0 0 40 36" width="24" height="22" fill="none" aria-hidden="true"><path d="M25 5H13L5 18l8 13h12L17 18Z" stroke="currentColor" stroke-width="3.6" stroke-linejoin="round"/><path d="m27 8 8 10-8 10" stroke="currentColor" stroke-width="3.6" stroke-linejoin="round"/></svg><span>Compara PLU</span></a>
-      <button class="icon" id="btnKey" title="Clé Claude">Clé IA</button>
     </div>
     <p class="kicker">Étude de capacité d'une parcelle</p>
     <h1>Que peut-on construire ici ?</h1>
@@ -54,18 +53,7 @@
     <div><i style="background:#2c6fb5"></i>Cours d'eau, sens de la pente</div>
   </div>
 </main>
-<dialog id="dlgKey">
-  <h2>Clé Claude (facultative)</h2>
-  <p>Sans clé, l'outil lit le règlement par recherche de mots-clés et rédige une synthèse automatique. Avec une clé, Claude lit vraiment le règlement de la zone, cite chaque article, puis relie les constats et propose des parades.</p>
-  <p>La clé reste dans ce navigateur (stockage local) et n'est envoyée qu'à api.anthropic.com. Créez-en une sur console.anthropic.com.</p>
-  <input id="keyIn" type="password" placeholder="sk-ant-..." autocomplete="off">
-  <h2 style="margin-top:18px">Recherche web Exa</h2>
-  <p>Déjà active pour tous via le relais du site. Ne remplissez ces champs que pour utiliser votre propre relais ou votre propre clé Exa (elle reste alors dans ce navigateur).</p>
-  <input id="relaisIn" type="url" placeholder="Relais (laisser vide : relais du site)" autocomplete="off">
-  <input id="exaIn" type="password" placeholder="Clé Exa (laisser vide : clé du site)" autocomplete="off">
-  <div class="row"><button class="ghost" id="keyDel" type="button">Effacer</button><button class="ghost" id="keyCancel" type="button">Annuler</button><button id="keySave" type="button">Enregistrer</button></div>
-</dialog>
 <div id="report"></div>
-<script type="module" src="js/app.js?v=1796235038"></script>
+<script type="module" src="js/app.js?v=1796235344"></script>
 </body>
 </html>

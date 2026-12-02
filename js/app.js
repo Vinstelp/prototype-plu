@@ -1,23 +1,25 @@
-import * as D from './data.js?v=1796235038';
-import * as Geo from './geo.js?v=1796235038';
-import * as R from './rules.js?v=1796235038';
-import * as A from './analysis.js?v=1796235038';
-import * as RL from './relecture.js?v=1796235038';
-import { reportHTML, tableauBilans } from './report.js?v=1796235038';
-import * as PA from './parti.js?v=1796235038';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796235038';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796235038';
+import * as D from './data.js?v=1796235344';
+import * as Geo from './geo.js?v=1796235344';
+import * as R from './rules.js?v=1796235344';
+import * as A from './analysis.js?v=1796235344';
+import * as RL from './relecture.js?v=1796235344';
+import { reportHTML, tableauBilans } from './report.js?v=1796235344';
+import * as PA from './parti.js?v=1796235344';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796235344';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796235344';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fmt = (n, d = 0) => n == null || isNaN(n) ? '—' : Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: d });
 const out = $('#out');
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
-const apiKey = () => store.get('claudeKey');
-// Relais Exa du site : la clé Exa y est stockée en secret (EXA_API_KEY), la recherche web marche pour tout le monde.
-// Une clé ou un relais saisis dans la fenêtre des clés remplacent ceux du site.
-const RELAIS_EXA = 'https://exa-relais.vincent-ducastel-pro.workers.dev';
-const exaCfg = () => ({ cle: store.get('exaKey') || '', relais: store.get('exaRelais') || RELAIS_EXA });
+// Relais du site : les clés Exa et Claude y sont des secrets, le navigateur n'en voit aucune.
+// Claude n'est appelé que lorsque l'utilisateur lance la vérification par l'agent (S.ia).
+const RELAIS = 'https://exa-relais.vincent-ducastel-pro.workers.dev';
+const exaCfg = () => ({ cle: '', relais: RELAIS });
+const apiKey = () => (S?.ia ? 'relais' : null);
+R.configurerRelais({ url: RELAIS, pass: () => laissezPasser(exaCfg()) });
+['claudeKey', 'exaKey', 'exaRelais'].forEach(k => store.set(k, null)); // anciennes clés saisies dans le navigateur
 
 let S = null; // état de l'analyse en cours
 let tab = 'synthese';
@@ -179,20 +181,6 @@ $('#f').addEventListener('submit', async e => {
     pick(fs[0], v);
   } catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
 });
-
-// ---------------- Clé Claude ----------------
-const dlg = $('#dlgKey');
-const keyLabel = () => { $('#btnKey').textContent = apiKey() ? 'IA : activée' : 'Clé IA'; };
-keyLabel();
-$('#btnKey').onclick = () => { $('#keyIn').value = apiKey() || ''; $('#exaIn').value = store.get('exaKey') || ''; $('#relaisIn').value = store.get('exaRelais') || ''; dlg.showModal(); };
-$('#keyCancel').onclick = () => dlg.close();
-$('#keyDel').onclick = () => { ['claudeKey', 'exaKey', 'exaRelais'].forEach(k => store.set(k, null)); keyLabel(); dlg.close(); };
-$('#keySave').onclick = () => {
-  const v = $('#keyIn').value.trim();
-  store.set('claudeKey', v || null); store.set('exaKey', $('#exaIn').value.trim() || null); store.set('exaRelais', $('#relaisIn').value.trim() || null);
-  keyLabel(); dlg.close();
-  if (S && v) { readReglement(true); }
-};
 
 // ---------------- Onglets ----------------
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); render(); out.scrollTop = 0; });
@@ -445,6 +433,7 @@ async function finish() {
   await relire(id, key);
   if (id !== runId) return;
   status(`Analyse et relecture terminées en ${Math.round((new Date() - S.startedAt) / 1000)} s.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''}`);
+  journaliser(S);
 }
 
 // Agent relecteur : lit les annexes, puis (avec clé) fait relire tout le dossier par Claude
@@ -462,6 +451,92 @@ async function relire(id, key) {
     if (id !== runId) return;
   }
   S.relState = 'ok'; render();
+}
+
+// ---------------- Agent vérificateur (Claude Platform, via le relais) ----------------
+const COUT_AGENT = "environ 1 à 3 $ (plafond 3 $), et quelques minutes";
+function vAgent() {
+  const A_ = S.agent;
+  if (!A_) return `<div class="card"><h2>Vérification par l'agent IA</h2>
+    <p style="margin:0 0 8px;font-size:14px">Un agent Claude reprend tout le dossier, vérifie chaque fait aux sources officielles (zonage sur toute la parcelle, OAP, règlement, risques), corrige ce qui est faux et va chercher ce qui manque. Coût : ${COUT_AGENT}.</p>
+    <button id="btnAgent">Faire vérifier par l'agent</button></div>`;
+  const r = A_.resultat;
+  if (!r) return `<div class="card"><h2>Vérification par l'agent IA <span class="tag">${esc(A_.statut)}</span></h2>
+    ${A_.erreur ? `<p class="err">${esc(A_.erreur)}</p>` : `<p class="hint" style="margin:0 0 6px">${A_.nb || 0} étape(s)${A_.cout != null ? ` · ${fmt(A_.cout, 2)} $` : ''}. L'agent travaille, vous pouvez continuer à lire.</p>`}
+    ${(A_.etapes || []).slice(-6).map(e => `<div class="hint">· ${esc(e.outil)} : ${esc(e.quoi)}</div>`).join('')}
+    ${A_.dernier ? `<p class="hint">${esc(A_.dernier)}</p>` : ''}</div>`;
+  const vc = /défavorable/.test(r.verdict) ? 'bloquant' : /difficile|conditions/.test(r.verdict) ? 'majeur' : 'info';
+  return `<div class="card"><h2>Vérification par l'agent IA <span class="tag">confiance ${esc(r.confiance || '?')}${A_.cout != null ? ` · ${fmt(A_.cout, 2)} $` : ''}</span></h2>
+    <div class="f ${vc}"><div class="t">${esc(r.verdict)}${r.verdict_change ? ' (verdict corrigé)' : ''}</div><div class="d">${esc(r.resume)}</div></div>
+    ${r.capacite?.programme ? `<p style="font-size:14px;margin:6px 0"><b>Capacité :</b> ${esc(r.capacite.programme)} <span class="hint">(${esc(r.capacite.base || '')}${r.capacite.detail ? ' : ' + esc(r.capacite.detail) : ''})</span></p>` : ''}
+    ${r.corrections?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">Corrigé</h3>${r.corrections.map(c => `<div class="f majeur"><div class="t">${esc(c.donnee)}</div><div class="d">Le site disait : ${esc(c.valeur_site)}. Vérifié : <b>${esc(c.valeur_verifiee)}</b></div><div class="s">${lien(c.source)}</div></div>`).join('')}` : ''}
+    ${r.ajouts?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">Trouvé en plus</h3>${r.ajouts.map(c => `<div class="f mineur"><div class="t">${esc(c.sujet)} : ${esc(c.constat)}</div><div class="d">${esc(c.consequence)}</div><div class="s">${lien(c.source)}</div></div>`).join('')}` : ''}
+    ${r.a_faire?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">À faire</h3><ol class="l">${r.a_faire.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+    ${r.verifications?.length ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:14px">Vérifications obligatoires (${r.verifications.filter(v => v.statut === 'confirmé').length} confirmées, ${r.verifications.filter(v => v.statut === 'corrigé').length} corrigées, ${r.verifications.filter(v => v.statut === 'non vérifiable').length} non vérifiables)</summary>${r.verifications.map(v => `<div class="f ${v.statut === 'corrigé' ? 'majeur' : v.statut === 'confirmé' ? 'info' : 'mineur'}"><div class="t">${esc(v.point)} : ${esc(v.statut)}</div><div class="d">${esc(v.detail)}</div><div class="s">${lien(v.source)}</div></div>`).join('')}</details>` : ''}</div>`;
+}
+const lien = t => esc(t || '').replace(/https?:\/\/[^\s)»"]+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u.length > 70 ? u.slice(0, 67) + '…' : u}</a>`);
+
+async function relaisPost(chemin, corps) {
+  const go = async neuf => { const p = await laissezPasser(exaCfg(), neuf); return fetch(RELAIS + chemin, { method: 'POST', headers: { 'content-type': 'application/json', ...(p ? { 'x-pass': p } : {}) }, body: JSON.stringify(corps) }); };
+  let r = await go(false);
+  if (r.status === 401) r = await go(true);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || j.error || `relais ${r.status}`);
+  return j;
+}
+
+async function lancerAgent() {
+  if (!S || S.agent) return;
+  if (!confirm(`Lancer la vérification par l'agent IA ?\n\nCoût : ${COUT_AGENT}.`)) return;
+  const id = runId, sess = S;
+  S.ia = true; S.agent = { statut: 'préparation' }; render();
+  // 1. lecture du règlement et synthèse par Claude (via le relais), pour donner à l'agent le meilleur dossier
+  try { await readReglement(true); } catch {}
+  if (id !== runId) return;
+  sess.agent = { statut: 'démarrage' }; render();
+  try {
+    const d = { ...dossier(), geometrie_parcelle: arrondi(sess.parcel.geometry), insee: sess.parcel.properties.code_insee, section: sess.parcel.properties.section, numeros: sess.parcel.properties.numeros || [sess.parcel.properties.numero],
+      zones_sur_parcelle: (sess.gpu.zonesParcelle || []).map(z => ({ zone: z.libelle, type: z.typezone, libelle: z.libelong, surface_m2: Math.round(z.aire), part_pct: Math.round(100 * z.part) })),
+      oap: sess.oap || null, pieces_plu: pieces(), reglement_url: sess.reglementUrl || null };
+    const r = await relaisPost('/agent/start', { dossier: d, resume: resumeLog(sess) });
+    sess.agent = { statut: 'en cours', session: r.session };
+    render();
+    suivreAgent(sess);
+  } catch (e) { sess.agent = { statut: 'erreur', erreur: e.message }; render(); }
+}
+async function suivreAgent(sess) {
+  for (let i = 0; i < 240; i++) { // jusqu'à 40 minutes
+    await new Promise(r => setTimeout(r, 10000));
+    try {
+      const j = await relaisPost('/agent/poll', { session: sess.agent.session });
+      Object.assign(sess.agent, { statut: j.statut, etapes: j.etapes, nb: j.nb_etapes, cout: j.cout_usd, resultat: j.resultat, dernier: j.dernier_message });
+    } catch (e) { sess.agent.erreurPoll = e.message; }
+    if (S === sess) render();
+    if (sess.agent.statut !== 'en cours') return;
+  }
+}
+const arrondi = g => JSON.parse(JSON.stringify(g, (k, v) => typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v));
+function pieces() {
+  const wm = S.gpu?.details?.writingMaterials || {}, q = S.zone?.properties || {};
+  const part = q.partition || S.gpu?.details?.partition, id = q.gpu_doc_id || S.gpu?.details?.id;
+  return Object.keys(wm).filter(f => /\.pdf$/i.test(f)).map(f => ({ piece: f, url: part && id ? `https://data.geopf.fr/annexes/gpu/documents/${encodeURIComponent(part)}/${encodeURIComponent(id)}/${encodeURIComponent(f)}` : wm[f] }));
+}
+// Ce que le journal garde d'une analyse : de quoi itérer, sans le nom du client
+function resumeLog(s) {
+  const p = s.parcel.properties, best = s.picks?.[s.selIdx];
+  return {
+    titre: `${p.nom_com} ${D.refTexte(p, true)}`, commune: p.nom_com, insee: p.code_insee, ref: D.refTexte(p, true), surface_m2: Math.round(s.parcelArea),
+    zone: s.zone?.properties?.libelle || null, zones: (s.gpu?.zonesParcelle || []).map(z => `${z.libelle} ${Math.round(100 * z.part)} %`),
+    verdict: (s.synthAI || s.synth)?.verdict || null, sdp_m2: best ? Math.round(best.sdp) : null, oap_logements: s.oap?.logements || null,
+    constats: (s.constats || []).filter(c => c.gravite !== 'info').map(c => `${c.gravite} · ${c.titre}`).slice(0, 20),
+    web: (s.web?.elements || []).map(e => ({ categorie: e.categorie, source: e.source_url })).slice(0, 20),
+    regles: s.rulesState,
+  };
+}
+// Journal de chaque analyse (sans IA, gratuit) : il sert à construire la liste des recherches prédéfinies
+function journaliser(s) {
+  if (s.journalise) return; s.journalise = true;
+  relaisPost('/log', resumeLog(s)).catch(() => {});
 }
 
 function dossier() {
@@ -550,11 +625,12 @@ function vSynthese() {
   </div>
   <div class="card"><h2>Synthèse</h2><p style="margin:0">${esc(syn.synthese)}</p></div>
   ${syn.conseils?.length ? `<div class="card"><h2>Conseils et parades</h2>${syn.conseils.slice(0, 8).map(c => `<div class="f info"><div class="t">${esc(c.conseil)}</div><div class="d">${esc(c.pourquoi)}</div><div class="s">${esc(c.source)}</div></div>`).join('')}</div>` : ''}
+  ${S.agent ? vAgent() : ''}
   ${vRelecture()}
   <div class="card"><h2>Points principaux</h2>${S.constats.filter(c => c.gravite !== 'info').slice(0, 6).map(fItem).join('') || '<p class="empty">Aucun point bloquant ou majeur détecté.</p>'}</div>
   ${syn.verifications?.length ? `<div class="card"><h2>À vérifier</h2><ul class="l">${syn.verifications.map(v => `<li>${esc(v)}</li>`).join('')}</ul></div>` : ''}
   ${S.aiState === 'erreur' ? `<p class="err">Analyse Claude indisponible : ${esc(S.aiErr)}</p>` : ''}
-  ${!apiKey() ? `<p class="hint">Astuce : ajoutez une clé Claude (bouton « Clé IA ») pour une lecture complète du règlement et des parades rédigées.</p>` : ''}`;
+  ${S.agent ? '' : vAgent()}`;
 }
 
 const GR = { fort: 'majeur', moyen: 'mineur', faible: 'info' };
@@ -567,7 +643,7 @@ function vRelecture() {
     ${ia ? `<p style="margin:0 0 6px;font-size:14px">${esc(ia.resume)}</p>` : ''}
     ${liste.map(d => `<div class="f ${GR[d.gravite] || 'mineur'}"><div class="t">${esc(d.point)}</div><div class="d">${esc(d.pourquoi)}</div>${d.a_faire ? `<div class="p">${esc(d.a_faire)}</div>` : ''}<div class="s">${esc(d.source)}</div></div>`).join('')}
     ${ann.length ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:14px">Mentions trouvées dans les annexes du PLU (${ann.reduce((n, a) => n + a.extraits.length, 0)})</summary>${ann.map(a => a.extraits.map(x => `<div class="f info"><div class="t">${esc(x.quoi)} · ${esc(annexeNom(a.doc))}, p. ${x.page}</div><div class="d">« ${esc(x.texte)} »</div><div class="s"><a href="${esc(a.url)}" target="_blank" rel="noopener">Ouvrir l'annexe</a></div></div>`).join('')).join('')}</details>` : ''}
-    <p class="hint">${S.relState === 'annexes' ? 'Lecture des annexes en cours…' : S.relState === 'ia' ? 'Claude relit le dossier…' : `${(S.annexes || []).filter(a => a.lu).length} annexe(s) lue(s) sur ${(S.annexes || []).length}.`}${S.relErr ? ` Relecteur Claude indisponible : ${esc(S.relErr)}` : ''}${!apiKey() ? ' Avec une clé Claude, un relecteur IA croise aussi tout le dossier.' : ''}</p></div>`;
+    <p class="hint">${S.relState === 'annexes' ? 'Lecture des annexes en cours…' : S.relState === 'ia' ? 'Claude relit le dossier…' : `${(S.annexes || []).filter(a => a.lu).length} annexe(s) lue(s) sur ${(S.annexes || []).length}.`}${S.relErr ? ` Relecteur Claude indisponible : ${esc(S.relErr)}` : ''}</p></div>`;
 }
 
 function vTrous() {
@@ -632,7 +708,6 @@ function vRegles() {
     <p class="hint">Modifiez une valeur : le gabarit, les scénarios et le bilan se recalculent aussitôt.</p>
     <div class="row" style="justify-content:flex-start;margin-top:8px">
       <button id="btnRead" ${busy ? 'disabled' : ''}>${apiKey() ? 'Relire le règlement avec Claude' : 'Relire le règlement (mots-clés)'}</button>
-      ${!apiKey() ? '<button class="ghost" id="btnKey2">Ajouter une clé Claude</button>' : ''}
     </div>
   </div>
   ${vTrous()}
@@ -769,7 +844,7 @@ function bind() {
   out.querySelectorAll('[data-bilan]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); S.bilanP[i.dataset.bilan] = isNaN(v) ? undefined : v; recompute(); });
   out.querySelectorAll('[data-scen]').forEach(b => b.onclick = () => { S.selIdx = +b.dataset.scen; S.selManuel = true; recompute(); });
   $('#btnRead')?.addEventListener('click', () => readReglement(false).then(() => {}));
-  $('#btnKey2')?.addEventListener('click', () => $('#btnKey').click());
+  $('#btnAgent')?.addEventListener('click', lancerAgent);
   $('#btnAjout')?.addEventListener('click', () => {
     S.ajout = !S.ajout;
     // Fin de la sélection : la recherche web part une seule fois, sur le terrain complet

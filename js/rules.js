@@ -323,13 +323,18 @@ const SCHEMA = {
   ])),
 };
 
-export async function claudeClient(apiKey) {
+// Les appels Claude passent par le relais du site : la clé y est un secret, le navigateur ne la voit jamais.
+let relais = null; // { url, pass: async () => laissez-passer }
+export function configurerRelais(r) { relais = r; }
+export async function claudeClient() {
   const { default: Anthropic } = await import(SDK);
-  return new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+  if (!relais) throw new Error('relais Claude non configuré');
+  const pass = await relais.pass();
+  return new Anthropic({ apiKey: 'cle-du-relais', baseURL: relais.url.replace(/\/+$/, '') + '/claude', dangerouslyAllowBrowser: true, defaultHeaders: pass ? { 'x-pass': pass } : {} });
 }
 
 // Appel commun : Claude Opus 5.5, réflexion adaptative, sortie JSON contrainte, repli serveur en cas de refus
-const nice = e => new Error(({ 401: 'clé refusée, vérifiez-la dans « Clé IA »', 403: 'clé sans accès à ce modèle', 429: 'quota ou limite de débit atteint, réessayez plus tard', 529: 'service surchargé, réessayez plus tard' })[e?.status] || e?.error?.error?.message || e?.message || String(e));
+const nice = e => new Error(({ 401: 'laissez-passer du relais expiré, relancez', 403: 'clé sans accès à ce modèle', 429: 'quota ou limite de débit atteint, réessayez plus tard', 529: 'service surchargé, réessayez plus tard' })[e?.status] || e?.error?.error?.message || e?.message || String(e));
 export async function askClaude(apiKey, { system, user, schema, effort = 'medium', maxTokens = 32000 }) {
   const client = await claudeClient(apiKey);
   const params = {

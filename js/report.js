@@ -1,10 +1,10 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796235038';
-import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796235038';
-import { lectureBilans } from './analysis.js?v=1796235038';
-import { axeTexte } from './parti.js?v=1796235038';
+import { SOURCES, refTexte } from './data.js?v=1796235344';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796235344';
+import { lectureBilans } from './analysis.js?v=1796235344';
+import { axeTexte } from './parti.js?v=1796235344';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -99,6 +99,7 @@ export function noteHTML(S, level, h) {
       <li><span>Patrimoine et servitudes</span>${l3}</li>
       <li><span>Autorisations</span>${l4}</li>
     </ul>
+    ${S.agent?.resultat ? `<div class="nt-obj" style="margin-top:6pt;border-left-color:var(--pg)"><b>Vérifié par un agent IA aux sources officielles</b> (confiance ${esc(S.agent.resultat.confiance || '?')}). ${esc(S.agent.resultat.resume || '')}${S.agent.resultat.corrections?.length ? `<br><b>Corrections :</b> ${S.agent.resultat.corrections.map(c => `${esc(c.donnee)} : ${esc(c.valeur_verifiee)}`).join(' ; ')}.` : ''}</div>` : ''}
     <div class="rp-2">
       <div><h3>Lecture volumétrique</h3><ul>${sc.map(x => `<li>${x}</li>`).join('')}</ul><p class="src">Scénarios illustratifs, dessinés sur la planche jointe.</p></div>
       <div><h3>Priorités avant d'aller plus loin</h3><ol>${prio.slice(0, 6).map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>

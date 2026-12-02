@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796235038';
+import { askClaude } from './rules.js?v=1796235344';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -467,7 +467,8 @@ export async function aiSynthese(apiKey, dossier) {
 export function localSynthese(constats, best, bil, ex) {
   const bloq = constats.filter(c => c.gravite === 'bloquant'), maj = constats.filter(c => c.gravite === 'majeur');
   const majV = maj.filter(c => !c.fiabilite); // la fiabilité des règles ne juge pas le terrain
-  const verdict = bloq.length ? 'défavorable' : majV.length >= 4 ? 'difficile' : majV.length ? 'favorable sous conditions' : 'favorable';
+  // une zone à urbaniser fermée n'est pas un refus : c'est une question de calendrier
+  const verdict = bloq.length ? (bloq.every(c => /^Zone à urbaniser fermée/.test(c.titre)) ? 'difficile' : 'défavorable') : majV.length >= 4 ? 'difficile' : majV.length ? 'favorable sous conditions' : 'favorable';
   const phr = [];
   if (bloq.length) phr.push(`Point bloquant : ${bloq[0].titre.toLowerCase()}.`);
   if (best && !bloq.length) phr.push(`On peut viser environ ${fmt(best.sdp)} m² de surface de plancher sur ${best.niveaux} niveaux.`);
