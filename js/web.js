@@ -26,12 +26,53 @@ const SCHEMA = {
 export const promptLarge = lieu => `On lance une analyse PLU sur ${lieu}. Trouve-moi tous les éléments qui peuvent impacter un projet de construction de logements à cet endroit : règles d'urbanisme, risques (inondation, ruissellement, coulées de boue, nappe, cavités…), normes applicables, projets de la commune, servitudes, patrimoine, historique des permis, faits locaux relayés par la presse. Cite l'URL de chaque élément.`;
 const SYSTEME = "Réponds en français. N'utilise que ce que disent les pages, cite l'URL de chaque élément, ne garde que ce qui concerne cette commune ou cette rue. Exclus les généralités nationales.";
 
-async function appel(cfg, chemin, corps) {
+// Clé publique du widget Cloudflare Turnstile (ce n'est pas un secret). Vide : pas de test, le relais décide.
+const TURNSTILE_SITEKEY = '';
+
+function scriptTurnstile() {
+  if (window.turnstile) return Promise.resolve();
+  return new Promise((ok, ko) => { const sc = document.createElement('script'); sc.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; sc.onload = ok; sc.onerror = () => ko(new Error('test anti-robot indisponible')); document.head.appendChild(sc); });
+}
+// Test anti-robot invisible ; il ne s'affiche que si Cloudflare a un doute sur le visiteur
+async function jetonTurnstile() {
+  await scriptTurnstile();
+  const div = document.createElement('div');
+  div.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:9999';
+  document.body.appendChild(div);
+  try {
+    return await new Promise((ok, ko) => window.turnstile.render(div, {
+      sitekey: TURNSTILE_SITEKEY, appearance: 'interaction-only', language: 'fr',
+      callback: ok, 'error-callback': () => ko(new Error('test anti-robot échoué')), 'expired-callback': () => ko(new Error('test anti-robot expiré')),
+    }));
+  } finally { div.remove(); }
+}
+
+// Laissez-passer du relais : obtenu une fois par heure grâce au test anti-robot
+let pass = null;
+async function laissezPasser(cfg, neuf) {
+  if (cfg.cle) return null; // clé du visiteur : pas besoin
+  if (!neuf && pass && pass.exp > Date.now() / 1000 + 60) return pass.pass;
+  if (!neuf) { try { const p = JSON.parse(sessionStorage.getItem('exaPass')); if (p?.exp > Date.now() / 1000 + 60) { pass = p; return p.pass; } } catch {} }
+  const token = TURNSTILE_SITEKEY ? await jetonTurnstile() : '';
+  let r;
+  try { r = await fetch(cfg.relais.replace(/\/+$/, '') + '/pass', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) }); }
+  catch (e) { throw new Error('relais injoignable'); }
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 404) j.pass = null; // ancien relais sans protection
+  else if (!r.ok) throw new Error(j.error || `laissez-passer refusé (${r.status})`);
+  pass = { pass: j.pass, exp: j.exp || Date.now() / 1000 + 3600 };
+  try { sessionStorage.setItem('exaPass', JSON.stringify(pass)); } catch {}
+  return pass.pass;
+}
+
+async function appel(cfg, chemin, corps, encore = true) {
+  const p = await laissezPasser(cfg);
   let r;
   try {
-    r = await fetch(cfg.relais.replace(/\/+$/, '') + chemin, { method: 'POST', headers: { 'content-type': 'application/json', ...(cfg.cle ? { 'x-exa-key': cfg.cle } : {}) }, body: JSON.stringify(corps) });
+    r = await fetch(cfg.relais.replace(/\/+$/, '') + chemin, { method: 'POST', headers: { 'content-type': 'application/json', ...(cfg.cle ? { 'x-exa-key': cfg.cle } : {}), ...(p ? { 'x-pass': p } : {}) }, body: JSON.stringify(corps) });
   } catch (e) { throw new Error('relais injoignable (adresse du relais ou réseau)'); }
   const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && /laissez-passer/.test(j.error || '') && encore) { await laissezPasser(cfg, true); return appel(cfg, chemin, corps, false); }
   if (r.status === 401 || r.status === 403) throw new Error(j.error || 'clé Exa refusée');
   if (!r.ok) throw new Error(j.error || `erreur Exa ${r.status}`);
   return j;

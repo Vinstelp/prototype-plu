@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796202440';
-import * as Geo from './geo.js?v=1796202440';
-import * as R from './rules.js?v=1796202440';
-import * as A from './analysis.js?v=1796202440';
-import * as RL from './relecture.js?v=1796202440';
-import { reportHTML } from './report.js?v=1796202440';
-import * as PA from './parti.js?v=1796202440';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796202440';
-import { rechercheWeb } from './web.js?v=1796202440';
+import * as D from './data.js?v=1796202588';
+import * as Geo from './geo.js?v=1796202588';
+import * as R from './rules.js?v=1796202588';
+import * as A from './analysis.js?v=1796202588';
+import * as RL from './relecture.js?v=1796202588';
+import { reportHTML } from './report.js?v=1796202588';
+import * as PA from './parti.js?v=1796202588';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796202588';
+import { rechercheWeb } from './web.js?v=1796202588';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
