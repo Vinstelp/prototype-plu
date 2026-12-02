@@ -1,9 +1,10 @@
 // Parti d'aménagement : à partir des contraintes croisées (eau, pente, soleil, rue, voisins, patrimoine),
 // on déduit comment implanter et orienter les logements, et pourquoi. Version par règles (sans clé),
 // puis version Claude (avec clé) qui reprend le même format.
-import { localFrame, azText } from './geo.js?v=1796196903';
-import { askClaude } from './rules.js?v=1796196903';
+import { localFrame, azText } from './geo.js?v=1796197108';
+import { askClaude } from './rules.js?v=1796197108';
 
+const cote = az => azText(az).replace(/^l'|^le /, '');
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 export const axeTexte = az => { const a = ((az % 180) + 180) % 180; return a < 22.5 || a >= 157.5 ? 'nord-sud' : a < 67.5 ? 'nord-est / sud-ouest' : a < 112.5 ? 'est-ouest' : 'nord-ouest / sud-est'; };
@@ -75,7 +76,7 @@ export function partiLocal(S) {
   }
   if (L.rue) obs(`Façade sur rue de ${fmt(L.rue.longueur)} m, tournée vers ${azText(L.rue.dir)}.`, r.reculVoie <= 1 ? 'Le règlement demande de construire à l\'alignement : la rue fixe la position de la façade principale.' : `Le règlement impose ${fmt(r.reculVoie, 1)} m de recul : une bande avant reste libre (jardin de devant, accès, stationnement).`, r.reculVoieSource || 'Règlement');
   if (S.voies?.some(v => v.L) && r.prospectVoie) { const v = S.voies.find(v => v.L); obs(`La façade d'en face est à ${fmt(v.L, 1)} m.`, `Avec la règle H ≤ ${r.prospectVoie}×L + ${fmt(r.prospectVoieAjout, 1)} m, la façade sur rue ne peut pas dépasser environ ${fmt(r.prospectVoie * v.L + r.prospectVoieAjout, 1)} m : au-delà, les étages reculent en gradins.`, r.prospectVoieSource || 'Règlement'); }
-  for (const m of L.mitoyens.slice(0, 2)) obs(`Un bâtiment voisin de ${fmt(m.hauteur)} m est collé à la limite côté ${azText(m.dir)}.`, r.reculLimites <= 0.5 ? 'On peut s\'adosser à son pignon : pas de vue perdue, pas de mur aveugle nouveau.' : `Le recul de ${fmt(r.reculLimites, 1)} m s'applique quand même : on garde un espace entre les deux.`, 'BD TOPO (IGN)');
+  for (const m of L.mitoyens.slice(0, 2)) obs(`Un bâtiment voisin de ${fmt(m.hauteur)} m est collé à la limite côté ${cote(m.dir)}.`, r.reculLimites <= 0.5 ? 'On peut s\'adosser à son pignon : pas de vue perdue, pas de mur aveugle nouveau.' : `Le recul de ${fmt(r.reculLimites, 1)} m s'applique quand même : on garde un espace entre les deux.`, 'BD TOPO (IGN)');
   if (L.ombreSud) obs(`Un immeuble de ${fmt(L.ombreSud)} m se trouve au sud, à moins de 25 m.`, 'Le bas du terrain côté sud sera à l\'ombre l\'hiver : les pièces de vie gagnent à être en étage ou décalées vers le nord de la parcelle.', 'BD TOPO (IGN)');
   const pat = S.patrimoine?.[0], ac1 = S.gpu?.sup?.some(s => /^ac1/i.test(s.properties.suptype || ''));
   if (ac1) obs('La parcelle est dans les abords d\'un monument historique.', "L'Architecte des Bâtiments de France donnera son avis : volumes, toitures et matériaux doivent prolonger la rue existante.", 'Servitude AC1');
@@ -91,7 +92,7 @@ export function partiLocal(S) {
     const sol = angle180(reco.axeAz, 90);
     pq.push(sol <= 25 ? 'ses grandes façades regardent le nord et le sud : séjours au sud, chambres au nord, soleil l\'hiver et protection facile l\'été' : sol >= 65 ? 'ses façades regardent l\'est et l\'ouest : logements traversants, soleil du matin et du soir' : `ses façades regardent le ${facadesTexte(reco.axeAz)}, un bon compromis d'ensoleillement`);
     if (N.urbain && angle180(reco.axeAz, L.rue.az) <= 20) pq.push('il suit la rue et tient le front bâti');
-    add('Orientation', `${reco.nbBlocs > 1 ? `${reco.nbBlocs} bâtiments allongés` : 'Un bâtiment allongé'} selon un axe ${axeTexte(reco.axeAz)}, de ${fmt(r.epaisseur)} m d'épaisseur.`, `Parce que ${pq.join(', et ')}.`, 'Calcul sur 18 orientations testées');
+    add('Orientation', `${reco.nbBlocs > 1 ? `${reco.nbBlocs} bâtiments allongés` : 'Un bâtiment allongé'} selon un axe ${axeTexte(reco.axeAz)}, de ${fmt(r.epaisseur)} m d'épaisseur.`, `Parce qu'${pq.join(', et ')}.`, 'Calcul sur 18 orientations testées');
     if (N.wEau) {
       const surf = S.allScen.filter(s => s.sdp >= 0.8 * N.max).reduce((m, s) => s.sdp > m.sdp ? s : m, reco);
       if (surf !== reco && surf.barrageEau > reco.barrageEau + 20) arb.push(`L'orientation qui donne le plus de surface (${fmt(surf.sdp)} m², axe ${axeTexte(surf.axeAz)}) se met en travers de l'eau (${fmt(surf.barrageEau)}°). On préfère perdre ${fmt(surf.sdp - reco.sdp)} m² pour laisser passer le ruissellement.`);
@@ -103,11 +104,11 @@ export function partiLocal(S) {
     else if (r.reculVoie <= 1) add('Rue', 'Construire la façade principale à l\'alignement de la rue, jardins à l\'arrière.', 'Parce que le règlement le demande et que cela protège le cœur de parcelle du bruit et des vues.', r.reculVoieSource || 'Règlement');
     else add('Rue', `Garder les ${fmt(r.reculVoie, 1)} m de recul en jardin de devant planté, accès et stationnement visiteurs.`, 'Parce que cette bande est inconstructible de toute façon : autant qu\'elle serve.', r.reculVoieSource || 'Règlement');
     const acc = L.rueHaute || L.rue;
-    add('Accès', `Entrée et accès voitures depuis la rue côté ${azText(acc.dir)}${ter?.pente >= 3 && acc !== L.rue ? ' (côté haut du terrain)' : ''}.`, ter?.pente >= 3 && acc !== L.rue ? 'Parce qu\'une rampe qui descend depuis le haut évite que l\'eau de la rue s\'engouffre dans le bâtiment, et que le terrain du bas reste libre pour les jardins.' : 'Parce que c\'est le plus long côté sur rue : un seul accès, le reste de la façade reste disponible.', 'Cadastre et BD TOPO');
+    add('Accès', `Entrée et accès voitures depuis la rue côté ${cote(acc.dir)}${ter?.pente >= 3 && acc !== L.rue ? ' (côté haut du terrain)' : ''}.`, ter?.pente >= 3 && acc !== L.rue ? 'Parce qu\'une rampe qui descend depuis le haut évite que l\'eau de la rue s\'engouffre dans le bâtiment, et que le terrain du bas reste libre pour les jardins.' : 'Parce que c\'est le plus long côté sur rue : un seul accès, le reste de la façade reste disponible.', 'Cadastre et BD TOPO');
   }
   if (ter?.pente >= 2) add('Jardins et eau', `Placer les jardins et la pleine terre (${r.pleineTerre || 0} % minimum) en bas du terrain, côté ${ter.sensEauTexte.replace(/^l'|^le /, '')}.`, 'Parce que c\'est là que l\'eau arrive : un sol perméable l\'absorbe au lieu de la renvoyer sur la voirie ou chez le voisin.', 'RGE ALTI et règlement');
   if (ter?.pente >= 5) { add('Niveaux', 'Suivre la pente avec des demi-niveaux, sans sous-sol côté bas.', `Parce qu'avec ${fmt(ter.denivele, 1)} m de dénivelé, un plateau unique demanderait beaucoup de terrassement et un mur de soutènement.`, 'RGE ALTI'); eviter.push({ erreur: 'Un parking enterré sur toute l\'emprise', pourquoi: 'Il coupe l\'écoulement de l\'eau et coûte cher en soutènement sur un terrain en pente.' }); }
-  if (L.mitoyens.length && r.reculLimites <= 0.5) add('Voisins', `S'adosser au pignon voisin côté ${azText(L.mitoyens[0].dir)}.`, 'Parce que le règlement autorise l\'implantation sur limite et que cela libère de l\'espace de l\'autre côté.', r.reculLimitesSource || 'Règlement');
+  if (L.mitoyens.length && r.reculLimites <= 0.5) add('Voisins', `S'adosser au pignon voisin côté ${cote(L.mitoyens[0].dir)}.`, 'Parce que le règlement autorise l\'implantation sur limite et que cela libère de l\'espace de l\'autre côté.', r.reculLimitesSource || 'Règlement');
   else if (r.reculLimites > 0) add('Voisins', `Garder ${fmt(r.reculLimites, 1)} m vers les voisins et tourner les pièces de vie vers ${L.rue ? 'la rue ou' : ''} le jardin.`, 'Parce que les vues directes sur les limites provoquent des recours de voisinage.', r.reculLimitesSource || 'Règlement');
   if (ac1 || (pat && pat.dist <= 60)) add('Patrimoine', 'Volumes simples, toiture et hauteur de corniche calées sur les maisons voisines, matériaux de la rue.', `Parce que ${ac1 ? "l'ABF donnera un avis conforme" : `${pat.nom || 'l\'élément remarquable'} est visible depuis la rue`} : un projet qui s'inscrit dans la rue passe plus facilement.`, ac1 ? 'Servitude AC1' : 'PLU, L151-19');
   if (S.cimetieres?.[0] && r.reculCimetiere) add('Cimetière', `Mettre jardins et stationnement côté cimetière, dans la bande de ${fmt(r.reculCimetiere)} m.`, 'Parce que cette bande est inconstructible et qu\'elle éloigne naturellement les fenêtres.', r.reculCimetiereSource || 'Règlement');
