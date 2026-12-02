@@ -515,27 +515,24 @@ export async function dvfElargi(lon, lat, insee, dep) {
 // chacune traitée par une station dont on connaît la capacité nominale et la charge maximale reçue.
 const SANDRE = 'https://services.sandre.eaufrance.fr/geo/odp?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&OUTPUTFORMAT=geojson';
 const egal = (champ, val) => encodeURIComponent(`<Filter xmlns="http://www.opengis.net/fes/2.0"><PropertyIsEqualTo><ValueReference>${champ}</ValueReference><Literal>${val}</Literal></PropertyIsEqualTo></Filter>`);
+// Attention : la géométrie de ce référentiel est celle de la commune, pas du périmètre raccordable. On sait donc quelles
+// stations desservent la commune, pas si ce terrain est raccordable (zonage d'assainissement, recherche ciblée).
 export async function assainissement(parcel, insee) {
   const a = await getJSON(`${SANDRE}&TYPENAMES=sa:CommuneAgglomerationAssainissement&FILTER=${egal('CdCommuneRaccordee', insee)}`);
-  const ag = (a.features || []).filter(f => f.geometry);
-  if (!ag.length) return { aucune: true, source: 'https://www.sandre.eaufrance.fr (agglomérations d\'assainissement)' };
-  const c = turf.centroid(parcel);
-  const avec = ag.map(f => {
-    let dedans = false, dist = null;
-    try { dedans = turf.booleanIntersects(parcel, f); if (!dedans) dist = Math.round(1000 * Math.min(...turf.flatten(turf.polygonToLine(f)).features.map(l => turf.pointToLineDistance(c, l)))); } catch {}
-    return { f, dedans, dist };
-  });
-  avec.sort((x, y) => (y.dedans - x.dedans) || ((x.dist ?? 1e9) - (y.dist ?? 1e9)));
-  const best = avec[0], p = best.f.properties;
-  let steu = null;
-  try { steu = (await getJSON(`${SANDRE}&TYPENAMES=sa:SysTraitementEauxUsees&FILTER=${egal('CdOuvrageDepollution', p.CdOuvrageDepollution)}`)).features?.[0]?.properties || null; } catch {}
-  const cap = steu?.CapaciteNom || steu?.SomCapaNom || null, charge = steu?.SomChrgMaxEntree || null;
-  return {
-    dansAgglo: best.dedans, distance: best.dist, agglomeration: p.NomAgglomerationAssainissement, station: p.NomOuvrageDepollution,
-    communeStation: steu?.LbCommuneLocalisation || null, capaciteEH: cap, chargeMaxEH: charge, taux: cap && charge ? Math.round(100 * charge / cap) : null,
-    miseAJour: steu?.DateMAJSTEU || null, nbAgglos: ag.length,
-    source: `https://services.sandre.eaufrance.fr (station ${p.CdOuvrageDepollution})`,
-  };
+  const ag = a.features || [];
+  if (!ag.length) return { aucune: true, source: "https://services.sandre.eaufrance.fr (agglomérations d'assainissement)" };
+  const vus = new Set(), stations = [];
+  for (const f of ag) {
+    const p = f.properties;
+    if (vus.has(p.CdOuvrageDepollution) || stations.length >= 4) continue; vus.add(p.CdOuvrageDepollution);
+    let st = null;
+    try { st = (await getJSON(`${SANDRE}&TYPENAMES=sa:SysTraitementEauxUsees&FILTER=${egal('CdOuvrageDepollution', p.CdOuvrageDepollution)}`)).features?.[0]?.properties || null; } catch {}
+    const cap = st?.CapaciteNom || st?.SomCapaNom || null, charge = st?.SomChrgMaxEntree || null;
+    stations.push({ code: p.CdOuvrageDepollution, station: p.NomOuvrageDepollution, agglomeration: p.NomAgglomerationAssainissement, commune: st?.LbCommuneLocalisation || null,
+      capaciteEH: cap, chargeMaxEH: charge, taux: cap && charge ? Math.round(100 * charge / cap) : null, miseAJour: st?.DateMAJSTEU || null });
+  }
+  stations.sort((x, y) => (y.taux ?? -1) - (x.taux ?? -1));
+  return { stations, source: `https://services.sandre.eaufrance.fr (stations ${stations.map(s => s.code).join(', ')})` };
 }
 
 // ---------- Archéologie : découvertes de l'Inrap publiées autour du terrain (indice, pas un zonage) ----------

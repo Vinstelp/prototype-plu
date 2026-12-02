@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796248993';
+import { askClaude } from './rules.js?v=1796249109';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -147,16 +147,13 @@ export function analyse(ctx) {
     if (as.aucune) add('Réseaux', 'majeur', "Pas d'assainissement collectif recensé sur la commune",
       "Le référentiel national des stations d'épuration ne rattache la commune à aucune agglomération d'assainissement : chaque construction aurait sa propre installation (assainissement non collectif), ou l'opération sa propre petite station. Cela consomme du terrain et coûte cher en collectif.",
       as.source, "Demander le zonage d'assainissement (annexe du PLU) et l'avis du service public d'assainissement non collectif (SPANC).");
-    else {
-      const st = `station de ${as.station}${as.communeStation ? ` (${as.communeStation})` : ''}${as.capaciteEH ? `, ${as.capaciteEH.toLocaleString('fr-FR')} équivalents-habitants de capacité` : ''}${as.taux != null ? `, charge maximale reçue ${as.taux} % de cette capacité` : ''}${as.miseAJour ? ` (données ${as.miseAJour.slice(0, 4)})` : ''}`;
-      if (!as.dansAgglo) add('Réseaux', 'majeur', `Terrain hors du périmètre d'assainissement collectif${as.distance != null ? ` (à ${as.distance.toLocaleString('fr-FR')} m)` : ''}`,
-        `Le terrain n'est pas dans l'agglomération d'assainissement la plus proche (${as.agglomeration}, ${st}). Il faudra soit prolonger le réseau (à la charge de l'opération le plus souvent), soit un assainissement autonome.`,
-        as.source, "Vérifier le zonage d'assainissement (annexe du PLU) et le coût d'une extension de réseau auprès du service d'assainissement.");
-      else if (as.taux >= 100) add('Réseaux', 'majeur', `Station d'épuration saturée (${as.taux} % de sa capacité)`,
-        `Le terrain est raccordable (agglomération ${as.agglomeration}), mais la ${st}. Le préfet ou la commune peuvent refuser ou différer des permis tant que la station n'est pas agrandie.`, as.source, "Demander au service d'assainissement si des travaux sont programmés et si les permis sont suspendus.");
-      else if (as.taux >= 85) add('Réseaux', 'mineur', `Station d'épuration proche de sa capacité (${as.taux} %)`,
-        `Le terrain est raccordable (agglomération ${as.agglomeration}), mais la ${st}. Une grosse opération peut devoir attendre un agrandissement.`, as.source, "Faire confirmer la capacité de raccordement avant de chiffrer.");
-      else add('Réseaux', 'info', 'Assainissement collectif disponible', `Le terrain est dans l'agglomération d'assainissement ${as.agglomeration}, ${st}.`, as.source);
+    else if (as.stations?.length) {
+      const txt = x => `${x.station}${x.commune ? ` (${x.commune})` : ''}${x.capaciteEH ? `, ${x.capaciteEH.toLocaleString('fr-FR')} équivalents-habitants` : ''}${x.taux != null ? `, charge maximale reçue ${x.taux} % de sa capacité` : ''}${x.miseAJour ? ` (données ${x.miseAJour.slice(0, 4)})` : ''}`;
+      const pire = as.stations[0], liste = `La commune est raccordée à ${as.stations.length > 1 ? `${as.stations.length} stations d'épuration : ` : 'la station d\'épuration '}${as.stations.map(txt).join(' ; ')}.`;
+      const nb = " Le référentiel national ne dit pas si ce terrain précis est raccordable : c'est le zonage d'assainissement qui le dit.";
+      if (pire.taux >= 100) add('Réseaux', 'majeur', `Station d'épuration saturée (${pire.taux} % de sa capacité)`, `${liste} Une station saturée peut conduire à refuser ou différer des permis tant qu'elle n'est pas agrandie.${nb}`, as.source, "Demander au service d'assainissement quelle station dessert le terrain, si des travaux sont prévus et si les permis sont suspendus.");
+      else if (pire.taux >= 85) add('Réseaux', 'mineur', `Station d'épuration proche de sa capacité (${pire.taux} %)`, `${liste} Une grosse opération peut devoir attendre un agrandissement.${nb}`, as.source, "Faire confirmer la station qui dessert le terrain et sa capacité de raccordement.");
+      else add('Réseaux', 'info', 'Assainissement collectif sur la commune', `${liste}${nb}`, as.source, "Vérifier le zonage d'assainissement (annexe du PLU).");
     }
   }
   // Zones humides signalées par le PLU (prescription ou information)

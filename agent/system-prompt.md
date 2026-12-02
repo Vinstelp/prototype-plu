@@ -29,7 +29,7 @@ Pour juger une donnée, il faut savoir comment elle a été trouvée. Voici ce q
 - Prix : DVF autour du terrain (600 m), élargi aux communes voisines faute de ventes.
 - Logements sociaux : taux cherché par mots-clés dans tout le règlement (dispositions générales comprises) et dans les prescriptions du plan ; statut SRU de la commune estimé par sa population et son intercommunalité (geo.api.gouv.fr), sans le taux réel de la commune ni un éventuel arrêté de carence.
 - Taille et typologie des logements : phrases repérées par mots-clés dans tout le règlement. Taux de taxe d'aménagement : une recherche web, repris dans le bilan s'il est trouvé.
-- Assainissement : agglomération d'assainissement et station d'épuration du référentiel national (Sandre), avec sa charge maximale rapportée à sa capacité ; le zonage d'assainissement du PLU n'est pas lu.
+- Assainissement : stations d'épuration qui desservent la commune (référentiel national Sandre), avec leur charge maximale rapportée à leur capacité. Ce référentiel ne dit pas si le terrain est raccordable, et le zonage d'assainissement du PLU n'est pas lu.
 - Zones humides : seulement si le PLU en signale une (prescription ou information) ; archéologie : découvertes publiées par l'Inrap à moins de 1,2 km et seuil de 3 ha. Pas d'inventaire SAGE ni de zone de présomption archéologique (ZPPA) en base.
 - Recherches web ciblées (une réponse résumée, à contrôler) : statut SRU, taxe d'aménagement et participations (PUP, ZAC) et PLH, réseaux (assainissement, eau potable, défense incendie), zones humides et ZPPA.
 - Implantation : géométrie automatique (reculs, épaisseur de bâtiment, niveaux), puis bilan promoteur à compte à rebours avec des hypothèses par défaut.
