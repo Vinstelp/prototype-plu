@@ -1,8 +1,8 @@
 // Parti d'aménagement : à partir des contraintes croisées (eau, pente, soleil, rue, voisins, patrimoine),
 // on déduit comment implanter et orienter les logements, et pourquoi. Version par règles (sans clé),
 // puis version Claude (avec clé) qui reprend le même format.
-import { localFrame, azText } from './geo.js?v=1796197108';
-import { askClaude } from './rules.js?v=1796197108';
+import { localFrame, azText } from './geo.js?v=1796197117';
+import { askClaude } from './rules.js?v=1796197117';
 
 const cote = az => azText(az).replace(/^l'|^le /, '');
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -92,7 +92,7 @@ export function partiLocal(S) {
     const sol = angle180(reco.axeAz, 90);
     pq.push(sol <= 25 ? 'ses grandes façades regardent le nord et le sud : séjours au sud, chambres au nord, soleil l\'hiver et protection facile l\'été' : sol >= 65 ? 'ses façades regardent l\'est et l\'ouest : logements traversants, soleil du matin et du soir' : `ses façades regardent le ${facadesTexte(reco.axeAz)}, un bon compromis d'ensoleillement`);
     if (N.urbain && angle180(reco.axeAz, L.rue.az) <= 20) pq.push('il suit la rue et tient le front bâti');
-    add('Orientation', `${reco.nbBlocs > 1 ? `${reco.nbBlocs} bâtiments allongés` : 'Un bâtiment allongé'} selon un axe ${axeTexte(reco.axeAz)}, de ${fmt(r.epaisseur)} m d'épaisseur.`, `Parce qu'${pq.join(', et ')}.`, 'Calcul sur 18 orientations testées');
+    add('Orientation', `${reco.nbBlocs > 1 ? `${reco.nbBlocs} bâtiments allongés` : 'Un bâtiment allongé'} selon un axe ${axeTexte(reco.axeAz)}, de ${fmt(r.epaisseur)} m d'épaisseur.`, `Parce ${/^[aeiouéh]/i.test(pq[0]) ? "qu'" : 'que '}${pq.join(', et ')}.`, 'Calcul sur 18 orientations testées');
     if (N.wEau) {
       const surf = S.allScen.filter(s => s.sdp >= 0.8 * N.max).reduce((m, s) => s.sdp > m.sdp ? s : m, reco);
       if (surf !== reco && surf.barrageEau > reco.barrageEau + 20) arb.push(`L'orientation qui donne le plus de surface (${fmt(surf.sdp)} m², axe ${axeTexte(surf.axeAz)}) se met en travers de l'eau (${fmt(surf.barrageEau)}°). On préfère perdre ${fmt(surf.sdp - reco.sdp)} m² pour laisser passer le ruissellement.`);
