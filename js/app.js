@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796209344';
-import * as Geo from './geo.js?v=1796209344';
-import * as R from './rules.js?v=1796209344';
-import * as A from './analysis.js?v=1796209344';
-import * as RL from './relecture.js?v=1796209344';
-import { reportHTML } from './report.js?v=1796209344';
-import * as PA from './parti.js?v=1796209344';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796209344';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796209344';
+import * as D from './data.js?v=1796209796';
+import * as Geo from './geo.js?v=1796209796';
+import * as R from './rules.js?v=1796209796';
+import * as A from './analysis.js?v=1796209796';
+import * as RL from './relecture.js?v=1796209796';
+import { reportHTML } from './report.js?v=1796209796';
+import * as PA from './parti.js?v=1796209796';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796209796';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796209796';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -324,7 +324,8 @@ async function readReglement(force) {
   try {
     if (!S.pages || force) {
       S.rulesState = 'pdf'; render();
-      S.pages = await R.pdfPages(url, (i, n) => { if (id === runId) status(`Lecture du règlement : page ${i} sur ${n}…`, 45 + 30 * i / n); });
+      // Un PDF qui ne répond pas ne doit pas bloquer la suite (recherches ciblées, relecture)
+      S.pages = await Promise.race([R.pdfPages(url, (i, n) => { if (id === runId) status(`Lecture du règlement : page ${i} sur ${n}…`, 45 + 30 * i / n); }), new Promise((_, ko) => setTimeout(() => ko(new Error('le PDF du règlement ne répond pas (délai de 90 s dépassé)')), 90000))]);
     }
     if (id !== runId) return;
     S.zp = R.zonePages(S.pages, S.zone.properties.libelle);
@@ -332,7 +333,7 @@ async function readReglement(force) {
     if (!S.zp || S.pages.length < 3) {
       for (const u of D.reglementFichiers(S.zone, S.gpu.details).filter(u => u !== url).slice(0, 6)) {
         status(`Le règlement est en plusieurs fichiers : lecture de ${esc(decodeURIComponent(u.split('/').pop()))}…`, 70);
-        try { const pg = await R.pdfPages(u); const zp = R.zonePages(pg, S.zone.properties.libelle); if (zp) { S.pages = pg; S.zp = zp; S.reglementUrl = u; break; } } catch {}
+        try { const pg = await Promise.race([R.pdfPages(u), new Promise((_, ko) => setTimeout(() => ko(new Error('délai')), 60000))]); const zp = R.zonePages(pg, S.zone.properties.libelle); if (zp) { S.pages = pg; S.zp = zp; S.reglementUrl = u; break; } } catch {}
         if (id !== runId) return;
       }
     }
@@ -554,7 +555,7 @@ function vRegles() {
     <p style="margin:4px 0 8px">${esc(d?.title || S.gpu.docs[0].grid_title)}</p>
     <dl class="kv"><dt>Dernière procédure</dt><dd>${esc(d?.typeproc_title || '—')}</dd><dt>Publié le</dt><dd>${esc(d?.publicationDate?.slice(0, 10) || '—')}</dd></dl>`
       : `<p>${S.gpu.rnu ? 'Commune au règlement national d\'urbanisme (RNU).' : "Aucun document publié sur le Géoportail de l'Urbanisme."}</p>`}
-    ${z ? `<p style="margin:10px 0 0"><b>${/^zone/i.test(z.libelle || "") ? "" : "Zone "}${esc(z.libelle)}</b> : ${esc(z.libelong || '')}</p>` : ''}
+    ${z ? `<p style="margin:10px 0 0">${(z.libelong || '').toLowerCase().includes((z.libelle || '').toLowerCase()) ? esc(z.libelong) : `<b>${/^zone/i.test(z.libelle || "") ? "" : "Zone "}${esc(z.libelle)}</b> : ${esc(z.libelong || '')}`}</p>` : ''}
     ${S.reglementUrl ? `<p style="margin:6px 0 0"><a href="${esc(S.reglementUrl)}" target="_blank" rel="noopener">Règlement de la zone (PDF)</a>${S.zp ? ` · pages ${S.zp.debut} à ${S.zp.fin} analysées` : ''}</p>` : ''}
     ${links ? `<ul class="l" style="margin-top:6px">${links}</ul>` : ''}
   </div>

@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796209344';
+import { askClaude } from './rules.js?v=1796209796';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -93,7 +93,7 @@ export function analyse(ctx) {
     /inconstructib/i.test(libP(p)) ? "Zone où le plan interdit de construire : elle est retirée de la surface constructible." : "À lire dans le règlement : elle peut ajouter une condition sur ce terrain.", `PLU, prescription ${p.properties.typepsc || ''}`);
   for (const i of gpu.infos || []) {
     const l = i.properties.libelle || 'type ' + i.properties.typeinf;
-    const g = /PEB|exposition au bruit|a[ée]rodrome/i.test(l) ? 'majeur' : /bruit|arch[ée]olog|ZAC|carri[eè]re|mine|risque|pollu/i.test(l) ? 'mineur' : 'info';
+    const g = /PEB|exposition au bruit/i.test(l) ? 'majeur' : /bruit|arch[ée]olog|ZAC|carri[eè]re|mine|risque|pollu|a[ée]ronautique|d[ée]gagement/i.test(l) ? 'mineur' : 'info';
     add('Annexes', g, `Information du PLU : ${l}`,
       /bruit/i.test(l) ? "Voie bruyante classée : isolation acoustique renforcée des façades exposées." : /arch[ée]olog/i.test(l) ? "Zone de présomption archéologique : le préfet peut prescrire un diagnostic, qui retarde le chantier." : /pr[ée]emption/i.test(l) ? "Droit de préemption urbain : la commune peut acheter le terrain à la place de l'acquéreur. Simple formalité le plus souvent." : /ZAC/i.test(l) ? "Zone d'aménagement concerté : participation financière ou cahier des charges de l'aménageur." : "Périmètre reporté en annexe du PLU, qui peut ajouter une procédure.",
       `PLU, information ${i.properties.typeinf || ''}`, g === 'info' ? '' : "Ouvrir l'annexe correspondante dans l'onglet Contraintes.");
