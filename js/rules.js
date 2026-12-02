@@ -138,7 +138,7 @@ export async function claudeClient(apiKey) {
 }
 
 // Appel commun : Claude Opus 5.5, réflexion adaptative, sortie JSON contrainte, repli serveur en cas de refus
-export async function askClaude(apiKey, { system, user, schema, effort = 'medium', maxTokens = 16000 }) {
+export async function askClaude(apiKey, { system, user, schema, effort = 'medium', maxTokens = 32000 }) {
   const client = await claudeClient(apiKey);
   const params = {
     model: MODEL, max_tokens: maxTokens, system,
@@ -148,10 +148,11 @@ export async function askClaude(apiKey, { system, user, schema, effort = 'medium
   };
   let res;
   try {
-    res = await client.beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
+    res = await client.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }).finalMessage();
   } catch (e) {
-    if (e?.status === 400) res = await client.messages.create(params); else throw e;
+    if (e?.status === 400) res = await client.messages.stream(params).finalMessage(); else throw e;
   }
+  if (res.stop_reason === 'max_tokens') throw new Error('réponse de Claude tronquée');
   if (res.stop_reason === 'refusal') throw new Error("Claude a refusé la demande");
   const txt = res.content.filter(b => b.type === 'text').map(b => b.text).join('');
   return JSON.parse(txt);

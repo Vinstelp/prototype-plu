@@ -1,8 +1,8 @@
-import * as D from './data.js?v=1796191244';
-import * as Geo from './geo.js?v=1796191244';
-import * as R from './rules.js?v=1796191244';
-import * as A from './analysis.js?v=1796191244';
-import { reportHTML } from './report.js?v=1796191244';
+import * as D from './data.js?v=1796191350';
+import * as Geo from './geo.js?v=1796191350';
+import * as R from './rules.js?v=1796191350';
+import * as A from './analysis.js?v=1796191350';
+import { reportHTML } from './report.js?v=1796191350';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -121,7 +121,7 @@ async function run(parcel, label) {
   const id = ++runId;
   const pt = turf.pointOnFeature(parcel).geometry;
   const [lon, lat] = pt.coordinates;
-  S = { parcel, label, pt, lon, lat, parcelArea: turf.area(parcel), perimetre: turf.length(turf.polygonToLine(parcel), { units: 'meters' }), rules: { ...R.DEFAULT_RULES }, rulesState: 'attente', bilanP: {}, synthAI: null, aiState: null, selIdx: 0, startedAt: new Date() };
+  S = { rulesErr: null, parcel, label, pt, lon, lat, parcelArea: turf.area(parcel), perimetre: turf.length(turf.polygonToLine(parcel), { units: 'meters' }), rules: { ...R.DEFAULT_RULES }, rulesState: 'attente', bilanP: {}, synthAI: null, aiState: null, selIdx: 0, startedAt: new Date() };
   $('#tabs').hidden = false;
   await mapReady; if (id !== runId) return;
   src('parcel').setData(parcel); ['zone', 'buildable', 'blocks', 'eau', 'flow'].forEach(s => src(s).setData(EMPTY));
@@ -191,8 +191,14 @@ async function readReglement(force) {
     const key = apiKey();
     if (key) {
       S.rulesState = 'ia'; render(); status(`Claude lit les pages ${S.zp.debut} à ${S.zp.fin} du règlement (zone ${esc(S.zone.properties.libelle)})…`, 80);
-      S.rules = { ...await R.aiRules(key, S.zone.properties.libelle, S.zp, S.gpu.details?.title), epaisseur: S.rules.epaisseur };
-      S.rulesState = 'ok-ia';
+      try {
+        S.rules = { ...await R.aiRules(key, S.zone.properties.libelle, S.zp, S.gpu.details?.title), epaisseur: S.rules.epaisseur };
+        S.rulesState = 'ok-ia';
+      } catch (err) {
+        // Clé refusée, quota, réseau : on retombe sur la lecture par mots-clés
+        S.rules = { ...R.regexRules(S.zp.texte, S.zone.properties.libelle), epaisseur: S.rules.epaisseur };
+        S.rulesState = 'ok-motifs'; S.rulesErr = `Claude indisponible (${err.message}) : lecture par mots-clés à la place.`;
+      }
     } else {
       S.rules = { ...R.regexRules(S.zp.texte, S.zone.properties.libelle), epaisseur: S.rules.epaisseur };
       S.rulesState = 'ok-motifs';
@@ -315,7 +321,7 @@ function vRegles() {
     ${links ? `<ul class="l" style="margin-top:6px">${links}</ul>` : ''}
   </div>
   <div class="card"><h2>Règles chiffrées retenues · ${esc(rulesBadge())}</h2>
-    ${S.rulesState === 'erreur' ? `<p class="err">${esc(S.rulesErr)}</p>` : ''}
+    ${S.rulesErr && ['erreur', 'ok-motifs'].includes(S.rulesState) ? `<p class="err">${esc(S.rulesErr)}</p>` : ''}
     <div class="rules">${RULE_FIELDS.map(([k, lab]) => `<label for="r-${k}">${esc(lab)}</label><input id="r-${k}" type="number" step="any" value="${esc(S.rules[k])}" data-rule="${k}">${k !== 'epaisseur' && !(k === 'entreBatimentsMin') ? `<div class="src">${esc(S.rules[SRC_KEY[k] || k + 'Source'] || '')}</div>` : ''}`).join('')}</div>
     <p class="hint">Modifiez une valeur : le gabarit, les scénarios et le bilan se recalculent aussitôt.</p>
     <div class="row" style="justify-content:flex-start;margin-top:8px">
