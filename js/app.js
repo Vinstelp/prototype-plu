@@ -1,0 +1,405 @@
+import * as D from './data.js';
+import * as Geo from './geo.js';
+import * as R from './rules.js';
+import * as A from './analysis.js';
+import { reportHTML } from './report.js';
+
+const $ = s => document.querySelector(s);
+export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const fmt = (n, d = 0) => n == null || isNaN(n) ? '—' : Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: d });
+const out = $('#out');
+const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
+const apiKey = () => store.get('claudeKey');
+
+let S = null; // état de l'analyse en cours
+let tab = 'synthese';
+let runId = 0;
+
+// ---------------- Carte ----------------
+const wmts = (layer, fmt, style = 'normal') => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=${encodeURIComponent(style)}&TILEMATRIXSET=PM&FORMAT=${fmt}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`;
+const EMPTY = { type: 'FeatureCollection', features: [] };
+const map = new maplibregl.Map({
+  container: 'map', center: [2.4, 46.6], zoom: 5.2, maxPitch: 75, preserveDrawingBuffer: true,
+  style: {
+    version: 8,
+    glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+    sources: {
+      plan: { type: 'raster', tiles: [wmts('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png')], tileSize: 256, maxzoom: 19, attribution: '© IGN Géoplateforme' },
+      ortho: { type: 'raster', tiles: [wmts('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg')], tileSize: 256, maxzoom: 20, attribution: '© IGN Géoplateforme' },
+      cadastre: { type: 'raster', tiles: [wmts('CADASTRALPARCELS.PARCELLAIRE_EXPRESS', 'image/png', 'PCI vecteur')], tileSize: 256, minzoom: 14, maxzoom: 20 },
+      bdtopo: { type: 'vector', tiles: ['https://data.geopf.fr/tms/1.0.0/BDTOPO/{z}/{x}/{y}.pbf'], minzoom: 15, maxzoom: 19, attribution: 'BD TOPO © IGN' },
+      zone: { type: 'geojson', data: EMPTY }, parcel: { type: 'geojson', data: EMPTY }, buildable: { type: 'geojson', data: EMPTY },
+      blocks: { type: 'geojson', data: EMPTY }, eau: { type: 'geojson', data: EMPTY }, flow: { type: 'geojson', data: EMPTY },
+    },
+    layers: [
+      { id: 'plan', type: 'raster', source: 'plan' },
+      { id: 'ortho', type: 'raster', source: 'ortho', layout: { visibility: 'none' } },
+      { id: 'cadastre', type: 'raster', source: 'cadastre', minzoom: 15, paint: { 'raster-opacity': .7 } },
+      { id: 'zone-line', type: 'line', source: 'zone', paint: { 'line-color': '#b38600', 'line-width': 1.5, 'line-dasharray': [2, 2] } },
+      { id: 'eau', type: 'line', source: 'eau', paint: { 'line-color': '#1f6fd1', 'line-width': 3, 'line-opacity': .85 } },
+      { id: 'parcel-fill', type: 'fill', source: 'parcel', paint: { 'fill-color': '#0b5d63', 'fill-opacity': .12 } },
+      { id: 'parcel-line', type: 'line', source: 'parcel', paint: { 'line-color': '#0b5d63', 'line-width': 3 } },
+      { id: 'buildable', type: 'fill', source: 'buildable', paint: { 'fill-color': '#2f7d32', 'fill-opacity': .22 } },
+      { id: 'buildable-line', type: 'line', source: 'buildable', paint: { 'line-color': '#2f7d32', 'line-width': 1.5, 'line-dasharray': [3, 2] } },
+      { id: 'bati3d', type: 'fill-extrusion', source: 'bdtopo', 'source-layer': 'batiment', minzoom: 15, layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': '#cfc9bd', 'fill-extrusion-height': ['coalesce', ['get', 'hauteur'], 6], 'fill-extrusion-opacity': .85 } },
+      { id: 'blocks', type: 'fill-extrusion', source: 'blocks', paint: { 'fill-extrusion-color': '#e0752d', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': 0, 'fill-extrusion-opacity': .9 } },
+      { id: 'flow', type: 'line', source: 'flow', paint: { 'line-color': '#1f6fd1', 'line-width': 4 }, layout: { 'line-cap': 'round' } },
+      { id: 'flow-head', type: 'symbol', source: 'flow', filter: ['==', ['get', 'k'], 'head'], layout: { 'text-field': '▲', 'text-size': 22, 'text-rotate': ['get', 'rot'], 'text-rotation-alignment': 'map', 'text-allow-overlap': true, 'text-font': ['Open Sans Regular'] }, paint: { 'text-color': '#1f6fd1' } },
+    ],
+  },
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
+const src = id => map.getSource(id);
+document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-b]').forEach(x => x.classList.toggle('on', x === b));
+  map.setLayoutProperty('plan', 'visibility', b.dataset.b === 'plan' ? 'visible' : 'none');
+  map.setLayoutProperty('ortho', 'visibility', b.dataset.b === 'ortho' ? 'visible' : 'none');
+});
+const toggle = (btn, layers, cb) => btn.onclick = () => { const on = !btn.classList.contains('on'); btn.classList.toggle('on', on); layers.forEach(l => map.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none')); cb?.(on); };
+toggle($('#b3d'), ['bati3d'], on => map.easeTo({ pitch: on ? 60 : 0, bearing: on ? -25 : 0, duration: 800 }));
+toggle($('#bGab'), ['buildable', 'buildable-line', 'blocks']);
+toggle($('#bEau'), ['eau', 'flow', 'flow-head']);
+map.on('click', e => { if (!busyClick) analyseAt(e.lngLat.lng, e.lngLat.lat, null); });
+let busyClick = false;
+
+// ---------------- Recherche ----------------
+const sugg = $('#sugg'); let tmr, items = [], sel = -1;
+const refParse = v => { const m = v.toUpperCase().match(/^(\d[\dAB]\d{3})\s*([0-9A-Z]{1,2})\s*(\d{1,4})$/); return m && { insee: m[1], section: m[2].padStart(2, '0'), numero: m[3].padStart(4, '0') }; };
+$('#q').addEventListener('input', e => {
+  clearTimeout(tmr); const v = e.target.value.trim();
+  if (v.length < 4 || refParse(v)) { sugg.hidden = true; return; }
+  tmr = setTimeout(async () => {
+    try { items = await D.geocode(v, 6); } catch { items = []; }
+    sel = -1; sugg.innerHTML = items.map((f, i) => `<li data-i="${i}">${esc(f.properties.label)}</li>`).join(''); sugg.hidden = !items.length;
+  }, 250);
+});
+$('#q').addEventListener('keydown', e => {
+  if (sugg.hidden) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; sugg.querySelectorAll('li').forEach((li, i) => li.classList.toggle('on', i === sel)); }
+  if (e.key === 'Enter' && sel >= 0) { e.preventDefault(); pick(items[sel]); }
+  if (e.key === 'Escape') sugg.hidden = true;
+});
+sugg.addEventListener('mousedown', e => { const li = e.target.closest('li'); if (li) pick(items[+li.dataset.i]); });
+function pick(f) { sugg.hidden = true; $('#q').value = f.properties.label; analyseAt(...f.geometry.coordinates, f.properties.label); }
+$('#f').addEventListener('submit', async e => {
+  e.preventDefault(); sugg.hidden = true;
+  const v = $('#q').value.trim(); if (!v) return;
+  try {
+    const ref = refParse(v);
+    if (ref) { status('Recherche de la parcelle…'); const p = await D.parcelByRef(ref.insee, ref.section, ref.numero); if (!p) throw new Error('Parcelle introuvable'); return run(p, null); }
+    const fs = await D.geocode(v, 1); if (!fs.length) throw new Error('Adresse introuvable'); pick(fs[0]);
+  } catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
+});
+
+// ---------------- Clé Claude ----------------
+const dlg = $('#dlgKey');
+const keyLabel = () => { $('#btnKey').textContent = apiKey() ? 'IA : activée' : 'Clé IA'; };
+keyLabel();
+$('#btnKey').onclick = () => { $('#keyIn').value = apiKey() || ''; dlg.showModal(); };
+$('#keyCancel').onclick = () => dlg.close();
+$('#keyDel').onclick = () => { store.set('claudeKey', null); keyLabel(); dlg.close(); };
+$('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); store.set('claudeKey', v || null); keyLabel(); dlg.close(); if (S && v) { readReglement(true); } };
+
+// ---------------- Onglets ----------------
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); render(); out.scrollTop = 0; });
+
+function status(html, pct) {
+  $('#status').innerHTML = html;
+  $('#prog').hidden = pct == null; if (pct != null) $('#prog i').style.width = `${pct}%`;
+}
+
+// ---------------- Pipeline ----------------
+async function analyseAt(lon, lat, label) {
+  status('Recherche de la parcelle…');
+  try { const p = await D.parcelAt(lon, lat); if (!p) throw new Error('Aucune parcelle cadastrale ici (voirie ou domaine public ?)'); run(p, label); }
+  catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
+}
+
+async function run(parcel, label) {
+  const id = ++runId;
+  const pt = turf.pointOnFeature(parcel).geometry;
+  const [lon, lat] = pt.coordinates;
+  S = { parcel, label, pt, lon, lat, parcelArea: turf.area(parcel), rules: { ...R.DEFAULT_RULES }, rulesState: 'attente', bilanP: {}, synthAI: null, aiState: null, selIdx: 0, startedAt: new Date() };
+  $('#tabs').hidden = false;
+  src('parcel').setData(parcel); ['zone', 'buildable', 'blocks', 'eau', 'flow'].forEach(s => src(s).setData(EMPTY));
+  const b = turf.bbox(parcel); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 });
+  status('Collecte des données : urbanisme, risques, relief, cours d\'eau, prix…', 15);
+  render();
+  const [gpu, neigh, risques, eau, grid, dvf] = await Promise.allSettled([
+    D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
+    D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat),
+  ]);
+  if (id !== runId) return;
+  const v = r => r.status === 'fulfilled' ? r.value : null;
+  S.gpu = v(gpu) || { docs: [], sup: [], prescriptions: [], infos: [], zone: null, errors: [gpu.reason?.message] };
+  S.zone = S.gpu.zone; S.neigh = v(neigh) || []; S.risques = v(risques) || {}; S.dvf = v(dvf);
+  S.errors = [gpu, neigh, risques, eau, grid, dvf].map((r, i) => r.status === 'rejected' ? `${['Urbanisme', 'Voisins', 'Risques', "Cours d'eau", 'Relief', 'Prix DVF'][i]} : ${r.reason?.message}` : null).filter(Boolean);
+  S.eau = (v(eau) || []).map(f => ({ f, nom: f.properties.cpx_toponyme_de_cours_d_eau || 'cours d\'eau sans nom', permanent: f.properties.persistance === 'Permanent', dist: Geo.distanceTo(parcel, f) })).filter(e => e.dist != null && e.dist <= 300);
+  S.ter = Geo.terrain(v(grid), parcel);
+  S.edges = Geo.classifyEdges(parcel, S.neigh);
+  S.idf = ['75', '77', '78', '91', '92', '93', '94', '95'].includes(parcel.properties.code_dep);
+  if (S.zone) src('zone').setData(S.zone);
+  src('eau').setData(turf.featureCollection(S.eau.map(e => e.f)));
+  drawFlow();
+  if (S.gpu.rnu) { S.rules = { ...R.RNU_RULES }; S.rulesState = 'rnu'; }
+  recompute();
+  status('Données collectées. Lecture du règlement…', 45);
+  await readReglement(false);
+}
+
+function exclusions() {
+  const ex = [];
+  for (const p of S.gpu.prescriptions) {
+    const t = `${p.properties.libelle} ${p.properties.txt}`;
+    if (p.geometry && /Polygon/.test(p.geometry.type) && (/espace boisé|EBC|emplacement réservé/i.test(t) || ['01', '05'].includes(p.properties.typepsc))) ex.push(p);
+  }
+  for (const e of S.eau) if (e.dist <= (S.rules.reculCoursEau || 0) + 5) { try { ex.push(turf.buffer(e.f, S.rules.reculCoursEau, { units: 'meters' })); } catch {} }
+  return ex;
+}
+
+function recompute() {
+  const r = S.rules;
+  S.buildable = Geo.footprintZone(S.parcel, S.edges, r, exclusions());
+  S.allScen = Geo.scenarios(S.parcel, S.buildable, r, S.ter);
+  S.picks = Geo.pickScenarios(S.allScen, S.ter);
+  if (S.selIdx >= S.picks.length) S.selIdx = 0;
+  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea });
+  S.bilan = A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
+  S.synth = A.localSynthese(S.constats, S.picks[0], S.bilan);
+  drawScenario();
+  render();
+}
+
+async function readReglement(force) {
+  const id = runId;
+  if (!S.zone) { S.rulesState = S.gpu.rnu ? 'rnu' : 'pas-de-zone'; finish(); return; }
+  const url = D.reglementUrl(S.zone, S.gpu.details);
+  if (!url) { S.rulesState = 'pas-de-pdf'; render(); finish(); return; }
+  S.reglementUrl = url;
+  try {
+    if (!S.pages || force) {
+      S.rulesState = 'pdf'; render();
+      S.pages = await R.pdfPages(url, (i, n) => { if (id === runId) status(`Lecture du règlement : page ${i} sur ${n}…`, 45 + 30 * i / n); });
+    }
+    if (id !== runId) return;
+    S.zp = R.zonePages(S.pages, S.zone.properties.libelle);
+    if (!S.zp) { S.rulesState = 'zone-introuvable'; render(); finish(); return; }
+    const key = apiKey();
+    if (key) {
+      S.rulesState = 'ia'; render(); status(`Claude lit les pages ${S.zp.debut} à ${S.zp.fin} du règlement (zone ${esc(S.zone.properties.libelle)})…`, 80);
+      S.rules = { ...await R.aiRules(key, S.zone.properties.libelle, S.zp, S.gpu.details?.title), epaisseur: S.rules.epaisseur };
+      S.rulesState = 'ok-ia';
+    } else {
+      S.rules = { ...R.regexRules(S.zp.texte), epaisseur: S.rules.epaisseur };
+      S.rulesState = 'ok-motifs';
+    }
+  } catch (err) {
+    S.rulesState = 'erreur'; S.rulesErr = err.message;
+  }
+  if (id !== runId) return;
+  recompute();
+  finish();
+}
+
+async function finish() {
+  const id = runId;
+  const key = apiKey();
+  if (key && !S.synthAI) {
+    S.aiState = 'en-cours'; render(); status('Claude relie les constats et cherche des parades…', 92);
+    try { S.synthAI = await A.aiSynthese(key, dossier()); S.aiState = 'ok'; }
+    catch (err) { S.aiState = 'erreur'; S.aiErr = err.message; }
+    if (id !== runId) return;
+  }
+  const secs = Math.round((new Date() - S.startedAt) / 1000);
+  status(`Analyse terminée en ${secs} s.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''}`);
+  render();
+}
+
+function dossier() {
+  const s = S.picks[S.selIdx];
+  return {
+    parcelle: { ref: `${S.parcel.properties.section} ${S.parcel.properties.numero}`, commune: S.parcel.properties.nom_com, surface_m2: Math.round(S.parcelArea), adresse: S.label },
+    plu: { document: S.gpu.details?.title || S.gpu.docs[0]?.du_type, zone: S.zone?.properties?.libelle, description: S.zone?.properties?.libelong, rnu: S.gpu.rnu },
+    regles: S.rules,
+    contraintes: S.constats,
+    relief: S.ter && { pente_pct: S.ter.pente, denivele_m: S.ter.denivele, eau_vers: S.ter.sensEauTexte },
+    cours_eau: S.eau.slice(0, 3).map(e => ({ nom: e.nom, distance_m: e.dist, permanent: e.permanent })),
+    servitudes: [...new Set(S.gpu.sup.map(x => `${x.properties.suptype} ${x.properties.nomsuplitt || ''}`))],
+    risques: S.risques,
+    cotes_parcelle: S.edges.map(e => ({ type: e.type, longueur_m: Math.round(e.longueur) })),
+    scenarios: S.picks.map(p => ({ nom: p.label, orientation_deg: p.orientation, sdp_m2: Math.round(p.sdp), emprise_m2: Math.round(p.emprise), niveaux: p.niveaux, batiments: p.nbBlocs, terrassement_m3: p.terrassement, angle_avec_ecoulement_deg: p.barrageEau })),
+    bilan: S.bilan && { prix_vente_m2: S.bilan.prixNeuf, ca_ht: Math.round(S.bilan.caHT), charge_fonciere: Math.round(S.bilan.charge), prix_terrain_max: Math.round(S.bilan.prixTerrain) },
+    marche_dvf: S.dvf,
+  };
+}
+
+// ---------------- Dessin ----------------
+function drawScenario() {
+  src('buildable').setData(S.buildable || EMPTY);
+  const s = S.picks[S.selIdx];
+  src('blocks').setData(turf.featureCollection((s?.blocs || []).map(b => ({ ...b, properties: { h: s.hauteur } }))));
+}
+function drawFlow() {
+  if (!S.ter || S.ter.pente < 1) { src('flow').setData(EMPTY); return; }
+  const c = turf.centroid(S.parcel).geometry.coordinates;
+  const L = Math.max(12, Math.sqrt(S.parcelArea) * 0.45);
+  const a = turf.destination(c, L / 1000, S.ter.sensEau + 180), b = turf.destination(c, L / 1000, S.ter.sensEau);
+  src('flow').setData(turf.featureCollection([
+    turf.lineString([a.geometry.coordinates, b.geometry.coordinates], { k: 'line' }),
+    turf.point(b.geometry.coordinates, { k: 'head', rot: S.ter.sensEau }),
+  ]));
+}
+
+// ---------------- Rendu ----------------
+const fItem = c => `<div class="f ${c.gravite}"><div class="t"><span class="tag ${c.gravite}">${esc(c.gravite)}</span>${esc(c.titre)}</div><div class="d">${esc(c.detail)}</div>${c.parade ? `<div class="p">${esc(c.parade)}</div>` : ''}<div class="s">${esc(c.domaine)} · ${esc(c.source)}</div></div>`;
+const vClass = v => ({ 'favorable': 'favorable', 'favorable sous conditions': 'sous', 'difficile': 'difficile', 'défavorable': 'defavorable' }[v] || 'sous');
+
+function render() {
+  if (!S) return;
+  const p = S.parcel.properties;
+  if (!S.gpu) { out.innerHTML = `<div class="card"><h2>Parcelle</h2><div class="big">${esc(p.section)} ${esc(p.numero)} · ${esc(p.nom_com)}</div><p class="load">Collecte des données en cours…</p></div>`; return; }
+  out.innerHTML = ({ synthese: vSynthese, regles: vRegles, contraintes: vContraintes, implantation: vImplantation, bilan: vBilan, rapport: vRapport })[tab]();
+  bind();
+}
+
+function vSynthese() {
+  const s = S.picks[S.selIdx], z = S.zone?.properties, syn = S.synthAI || S.synth, p = S.parcel.properties;
+  const ai = S.synthAI ? '<span class="tag">Analyse Claude</span>' : S.aiState === 'en-cours' ? '<span class="tag">Claude analyse…</span>' : '<span class="tag">Synthèse automatique</span>';
+  return `
+  <div class="card"><h2>Parcelle ${esc(p.section)} ${esc(p.numero)} · ${esc(p.nom_com)}${S.label ? ` · ${esc(S.label)}` : ''}</h2>
+    <div class="huge">${s ? `${fmt(s.sdp)} m²` : 'Non constructible en l\'état'}</div>
+    <div class="hint" style="margin-top:2px">${s ? `de surface de plancher possible, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s)` : ''}</div>
+    <p style="margin:10px 0 0"><span class="verdict ${vClass(syn.verdict)}">${esc(syn.verdict)}</span> ${ai}</p>
+    <dl class="kv" style="margin-top:10px"><dt>Terrain</dt><dd>${fmt(S.parcelArea)} m²</dd>
+    <dt>Zone</dt><dd>${z ? `${esc(z.libelle)} (${esc(S.gpu.docs[0]?.du_type || '')})` : S.gpu.rnu ? 'RNU' : '—'}</dd>
+    ${s ? `<dt>Emprise au sol</dt><dd>${fmt(s.emprise)} m² (${fmt(100 * s.emprise / S.parcelArea)} %)</dd>` : ''}
+    ${S.ter ? `<dt>Relief</dt><dd>pente ${fmt(S.ter.pente, 1)} %, l'eau va vers ${esc(S.ter.sensEauTexte)}</dd>` : ''}
+    ${S.bilan ? `<dt>Prix max du terrain</dt><dd><b>${fmt(S.bilan.prixTerrain / 1000)} k€</b> (bilan indicatif)</dd>` : ''}
+    <dt>Règles</dt><dd>${esc(rulesBadge())}</dd></dl>
+  </div>
+  <div class="card"><h2>Synthèse</h2><p style="margin:0">${esc(syn.synthese)}</p></div>
+  ${syn.conseils?.length ? `<div class="card"><h2>Conseils et parades</h2>${syn.conseils.slice(0, 8).map(c => `<div class="f info"><div class="t">${esc(c.conseil)}</div><div class="d">${esc(c.pourquoi)}</div><div class="s">${esc(c.source)}</div></div>`).join('')}</div>` : ''}
+  <div class="card"><h2>Points principaux</h2>${S.constats.filter(c => c.gravite !== 'info').slice(0, 6).map(fItem).join('') || '<p class="empty">Aucun point bloquant ou majeur détecté.</p>'}</div>
+  ${syn.verifications?.length ? `<div class="card"><h2>À vérifier</h2><ul class="l">${syn.verifications.map(v => `<li>${esc(v)}</li>`).join('')}</ul></div>` : ''}
+  ${S.aiState === 'erreur' ? `<p class="err">Analyse Claude indisponible : ${esc(S.aiErr)}</p>` : ''}
+  ${!apiKey() ? `<p class="hint">Astuce : ajoutez une clé Claude (bouton « Clé IA ») pour une lecture complète du règlement et des parades rédigées.</p>` : ''}`;
+}
+
+function rulesBadge() {
+  return ({ 'attente': 'en attente', 'pdf': 'lecture du PDF…', 'ia': 'Claude lit le règlement…', 'ok-ia': 'lues par Claude, avec articles', 'ok-motifs': 'lues par mots-clés, à vérifier', 'rnu': "règles nationales (RNU)", 'pas-de-zone': 'pas de zone trouvée, valeurs par défaut', 'pas-de-pdf': 'règlement introuvable, valeurs par défaut', 'zone-introuvable': 'zone absente du PDF, valeurs par défaut', 'erreur': 'erreur de lecture, valeurs par défaut' })[S.rulesState] || S.rulesState;
+}
+
+const RULE_FIELDS = [
+  ['hauteur', 'Hauteur maximale (m)'], ['ces', 'Emprise au sol maximale (%) — 0 = pas de limite'], ['reculVoie', 'Recul par rapport à la rue (m)'],
+  ['reculLimites', 'Recul aux limites séparatives (m)'], ['prospectRatio', 'Distance entre bâtiments : ratio de la hauteur (0,5 = H/2)'], ['entreBatimentsMin', 'Distance minimale entre bâtiments (m)'],
+  ['pleineTerre', 'Pleine terre (%)'], ['stationnement', 'Places de stationnement par logement'], ['reculCoursEau', "Recul aux cours d'eau (m)"], ['epaisseur', 'Épaisseur des bâtiments testés (m)'],
+];
+const SRC_KEY = { prospectRatio: 'entreBatimentsSource', entreBatimentsMin: 'entreBatimentsSource' };
+
+function vRegles() {
+  const d = S.gpu.details, z = S.zone?.properties;
+  const links = Object.entries(d?.writingMaterials || {}).filter(([n]) => /reglement|oap/i.test(n)).slice(0, 6).map(([n, u]) => /^https:\/\//.test(u) ? `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a></li>` : '').join('');
+  const busy = ['pdf', 'ia'].includes(S.rulesState);
+  return `
+  <div class="card"><h2>Document d'urbanisme</h2>
+    ${S.gpu.docs.length ? `<div class="big">${esc(S.gpu.docs[0].du_type)} ${d?.effectiveStatus === 'EN_VIGUEUR' ? '<span class="tag">En vigueur</span>' : ''}</div>
+    <p style="margin:4px 0 8px">${esc(d?.title || S.gpu.docs[0].grid_title)}</p>
+    <dl class="kv"><dt>Dernière procédure</dt><dd>${esc(d?.typeproc_title || '—')}</dd><dt>Publié le</dt><dd>${esc(d?.publicationDate?.slice(0, 10) || '—')}</dd></dl>`
+      : `<p>${S.gpu.rnu ? 'Commune au règlement national d\'urbanisme (RNU).' : "Aucun document publié sur le Géoportail de l'Urbanisme."}</p>`}
+    ${z ? `<p style="margin:10px 0 0"><b>Zone ${esc(z.libelle)}</b> : ${esc(z.libelong || '')}</p>` : ''}
+    ${S.reglementUrl ? `<p style="margin:6px 0 0"><a href="${esc(S.reglementUrl)}" target="_blank" rel="noopener">Règlement de la zone (PDF)</a>${S.zp ? ` · pages ${S.zp.debut} à ${S.zp.fin} analysées` : ''}</p>` : ''}
+    ${links ? `<ul class="l" style="margin-top:6px">${links}</ul>` : ''}
+  </div>
+  <div class="card"><h2>Règles chiffrées retenues · ${esc(rulesBadge())}</h2>
+    ${S.rulesState === 'erreur' ? `<p class="err">${esc(S.rulesErr)}</p>` : ''}
+    <div class="rules">${RULE_FIELDS.map(([k, lab]) => `<label for="r-${k}">${esc(lab)}</label><input id="r-${k}" type="number" step="any" value="${esc(S.rules[k])}" data-rule="${k}">${k !== 'epaisseur' && !(k === 'entreBatimentsMin') ? `<div class="src">${esc(S.rules[SRC_KEY[k] || k + 'Source'] || '')}</div>` : ''}`).join('')}</div>
+    <p class="hint">Modifiez une valeur : le gabarit, les scénarios et le bilan se recalculent aussitôt.</p>
+    <div class="row" style="justify-content:flex-start;margin-top:8px">
+      <button id="btnRead" ${busy ? 'disabled' : ''}>${apiKey() ? 'Relire le règlement avec Claude' : 'Relire le règlement (mots-clés)'}</button>
+      ${!apiKey() ? '<button class="ghost" id="btnKey2">Ajouter une clé Claude</button>' : ''}
+    </div>
+  </div>
+  ${S.rules.interdits?.length ? `<div class="card"><h2>Destinations interdites dans la zone</h2><ul class="l">${S.rules.interdits.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}`;
+}
+
+function vContraintes() {
+  const groups = {};
+  for (const c of S.constats) (groups[c.domaine] ||= []).push(c);
+  const r = S.risques;
+  return `
+  ${Object.entries(groups).map(([d, l]) => `<div class="card"><h2>${esc(d)}</h2>${l.map(fItem).join('')}</div>`).join('')}
+  <div class="card"><h2>Données brutes</h2><dl class="kv">
+    <dt>Côtés sur rue</dt><dd>${S.edges.filter(e => e.type === 'voie').length} sur ${S.edges.length}</dd>
+    ${S.ter ? `<dt>Altitude</dt><dd>${fmt(S.ter.zmin, 1)} à ${fmt(S.ter.zmax, 1)} m</dd>` : ''}
+    <dt>Cours d'eau (300 m)</dt><dd>${S.eau.length ? S.eau.slice(0, 3).map(e => `${esc(e.nom)} à ${e.dist} m`).join(', ') : 'aucun'}</dd>
+    <dt>Argiles</dt><dd>${esc(r.rga?.exposition || '—')}</dd><dt>Sismicité</dt><dd>${esc(r.sismicite || '—')}</dd>
+    <dt>Risques communaux</dt><dd>${esc((r.commune || []).join(', ') || '—')}</dd>
+    <dt>Servitudes</dt><dd>${esc([...new Set(S.gpu.sup.map(s => `${(s.properties.suptype || '').toUpperCase()} ${s.properties.nomsuplitt || ''}`.trim()))].join(', ') || 'aucune')}</dd>
+    <dt>Prescriptions</dt><dd>${esc([...new Set(S.gpu.prescriptions.map(s => s.properties.libelle || s.properties.txt))].join(', ') || 'aucune')}</dd>
+  </dl>${S.errors.length ? `<p class="err">${S.errors.map(esc).join('<br>')}</p>` : ''}</div>`;
+}
+
+function vImplantation() {
+  if (!S.picks.length) return `<div class="card"><p>Aucune implantation possible avec les règles retenues : la zone constructible au sol est trop petite après les reculs. Vérifiez les reculs dans l'onglet Règles.</p></div>`;
+  const s = S.picks[S.selIdx];
+  return `
+  <div class="card"><h2>Scénarios testés (18 orientations, plusieurs décalages)</h2><div class="scen">
+    ${S.picks.map((p, i) => `<button data-scen="${i}" class="${i === S.selIdx ? 'on' : ''}"><span class="n">${esc(p.label)}</span><span class="v">${fmt(p.sdp)} m²</span>
+      <span class="m">${p.nbBlocs} bâtiment(s), axe à ${p.axeAz}° du nord, emprise ${fmt(p.emprise)} m²${S.ter && S.ter.pente >= 3 ? `, terrassement ≈ ${fmt(p.terrassement)} m³, ${p.barrageEau < 30 ? "l'eau passe entre les bâtiments" : p.barrageEau > 60 ? "fait barrage à l'eau" : "biais par rapport à la pente"}` : ''}</span></button>`).join('')}
+  </div></div>
+  <div class="card"><h2>Scénario affiché</h2><dl class="kv">
+    <dt>Surface de plancher</dt><dd><b>${fmt(s.sdp)} m²</b></dd><dt>Niveaux</dt><dd>${s.niveaux} (R+${s.niveaux - 1}), ${fmt(s.hauteur, 1)} m</dd>
+    <dt>Emprise au sol</dt><dd>${fmt(s.emprise)} m²${S.rules.ces ? ` sur ${fmt(S.parcelArea * S.rules.ces / 100)} m² autorisés` : ''}</dd>
+    <dt>Écart entre bâtiments</dt><dd>${fmt(s.gap, 1)} m</dd><dt>Zone au sol après reculs</dt><dd>${S.buildable ? fmt(turf.area(S.buildable)) : 0} m²</dd></dl>
+    <p class="hint">Méthode : la parcelle est réduite des reculs (rue, limites, cours d'eau, espaces boisés), puis remplie de bâtiments de ${fmt(S.rules.epaisseur)} m d'épaisseur espacés selon la règle de distance. On garde la meilleure orientation, et des variantes qui réduisent le terrassement ou laissent passer l'eau. Surface de plancher = emprise × niveaux × 0,9.</p></div>`;
+}
+
+const BILAN_FIELDS = [['prixNeufM2', 'Prix de vente neuf (€/m² habitable)'], ['coutTravauxM2', 'Coût des travaux (€/m² SDP)'], ['coutPlaceSousSol', 'Coût d\'une place en sous-sol (€)'], ['partSousSol', 'Part des places en sous-sol (0 à 1)'], ['tauxTA', 'Taux communal de taxe d\'aménagement (%)'], ['marge', 'Marge visée (% du CA HT)']];
+function vBilan() {
+  const b = S.bilan, d = S.dvf;
+  const mk = d?.appartements ? `Appartements anciens : médiane ${fmt(d.appartements.median)} €/m² (${d.appartements.n} ventes, ${fmt(d.appartements.p25)} à ${fmt(d.appartements.p75)})` : 'Pas assez de ventes d\'appartements autour';
+  return `
+  <div class="card"><h2>Marché (DVF, ventes depuis ${d?.depuis || '—'} à moins de 600 m)</h2><p style="margin:0;font-size:14px">${esc(mk)}${d?.appartementsNeufs ? `<br>Ventes en VEFA (neuf) : médiane ${fmt(d.appartementsNeufs.median)} €/m² (${d.appartementsNeufs.n} ventes)` : ''}${d?.maisons ? `<br>Maisons : médiane ${fmt(d.maisons.median)} €/m² (${d.maisons.n} ventes)` : ''}</p></div>
+  ${b ? `<div class="card"><h2>Compte à rebours promoteur · scénario « ${esc(S.picks[S.selIdx].label)} »</h2>
+    <table class="b">
+      <tr><td>Surface habitable vendue (${fmt(b.nbLog)} logements)</td><td>${fmt(b.shab)} m²</td></tr>
+      <tr><td>Prix de vente (${esc(b.prixSource)})</td><td>${fmt(b.prixNeuf)} €/m²</td></tr>
+      <tr><td>Chiffre d'affaires HT</td><td>${fmt(b.caHT / 1000)} k€</td></tr>
+      <tr><td>− Marge (${b.P.marge} %)</td><td>${fmt(b.marge / 1000)} k€</td></tr>
+      <tr><td>− Travaux (dont ${b.places} places)</td><td>${fmt(b.travaux / 1000)} k€</td></tr>
+      <tr><td>− Honoraires techniques</td><td>${fmt(b.honoTech / 1000)} k€</td></tr>
+      <tr><td>− Taxe d'aménagement</td><td>${fmt(b.ta / 1000)} k€</td></tr>
+      <tr><td>− Gestion, commercialisation, frais financiers</td><td>${fmt((b.moa + b.com + b.fin) / 1000)} k€</td></tr>
+      <tr><td>= Charge foncière admissible</td><td>${fmt(b.charge / 1000)} k€</td></tr>
+      <tr class="tot"><td>Prix maximum du terrain (hors frais)</td><td>${fmt(b.prixTerrain / 1000)} k€</td></tr>
+    </table><p class="hint">Bilan indicatif, hors démolition et dépollution. Méthode du compte à rebours : chiffre d'affaires moins marge et coûts.</p></div>` : '<div class="card"><p>Bilan impossible : pas de surface constructible ou pas de prix de référence. Saisissez un prix de vente ci-dessous.</p></div>'}
+  <div class="card"><h2>Hypothèses</h2><div class="rules">${BILAN_FIELDS.map(([k, l]) => `<label for="b-${k}">${esc(l)}</label><input id="b-${k}" type="number" step="any" value="${esc(S.bilanP[k] ?? (k === 'prixNeufM2' ? (b?.prixNeuf ?? '') : A.DEFAULT_BILAN[k]))}" data-bilan="${k}">`).join('')}</div></div>`;
+}
+
+function vRapport() {
+  return `<div class="card"><h2>Rapport de faisabilité</h2>
+    <p style="margin:0 0 10px;font-size:14px">Choisissez le niveau, puis imprimez ou enregistrez en PDF. Chaque règle et chaque contrainte cite sa source et la date de l'analyse.</p>
+    <div class="row" style="justify-content:flex-start">
+      <select id="lvl"><option value="decouverte">Découverte (1 à 2 pages)</option><option value="scan" selected>Scan (3 à 4 pages)</option><option value="pro">Pro (5 pages, scénarios et bilan)</option></select>
+      <button id="btnPrint">Imprimer / PDF</button>
+    </div>
+    <ul class="l" style="margin-top:12px">
+      <li><b>Découverte</b> : constructible ou non, surface possible, zone, contraintes majeures.</li>
+      <li><b>Scan</b> : en plus, toutes les règles avec leurs articles et toutes les contraintes avec parades.</li>
+      <li><b>Pro</b> : en plus, les scénarios d'implantation comparés et le bilan promoteur.</li>
+    </ul></div>`;
+}
+
+function bind() {
+  out.querySelectorAll('[data-rule]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S.rules[i.dataset.rule] = v; S.rules[i.dataset.rule + 'Source'] = 'Saisi à la main'; S.synthAI = null; recompute(); } });
+  out.querySelectorAll('[data-bilan]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); S.bilanP[i.dataset.bilan] = isNaN(v) ? undefined : v; recompute(); });
+  out.querySelectorAll('[data-scen]').forEach(b => b.onclick = () => { S.selIdx = +b.dataset.scen; recompute(); });
+  $('#btnRead')?.addEventListener('click', () => readReglement(false).then(() => {}));
+  $('#btnKey2')?.addEventListener('click', () => $('#btnKey').click());
+  $('#btnPrint')?.addEventListener('click', () => {
+    let img = null; try { img = map.getCanvas().toDataURL('image/jpeg', 0.85); } catch {}
+    $('#report').innerHTML = reportHTML(S, $('#lvl').value, img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY });
+    window.print();
+  });
+}

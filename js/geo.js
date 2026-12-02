@@ -1,0 +1,183 @@
+// Moteur géométrique : terrain, gabarit constructible et implantations testées.
+// Les calculs se font dans un repère local en mètres (projection équirectangulaire autour de la parcelle).
+
+export function localFrame(feature) {
+  const [lon0, lat0] = turf.centroid(feature).geometry.coordinates;
+  const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
+  return {
+    toXY: ([lon, lat]) => [(lon - lon0) * kx, (lat - lat0) * ky],
+    toLL: ([x, y]) => [lon0 + x / kx, lat0 + y / ky],
+  };
+}
+
+const mapCoords = (geom, f) => {
+  const walk = c => typeof c[0] === 'number' ? f(c) : c.map(walk);
+  return { type: geom.type, coordinates: walk(geom.coordinates) };
+};
+const toPolyFeature = g => turf.feature(g);
+const rot = ([x, y], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+
+// ---------- Terrain ----------
+// Ajuste un plan z = a x + b y + c sur la grille d'altitudes : pente, sens de l'eau, dénivelé.
+export function terrain(grid, parcel) {
+  if (!grid?.length) return null;
+  const F = localFrame(parcel);
+  const inside = grid.filter(p => turf.booleanPointInPolygon([p.lon, p.lat], parcel));
+  const pts = (inside.length >= 6 ? inside : grid).map(p => { const [x, y] = F.toXY([p.lon, p.lat]); return { x, y, z: p.z }; });
+  let sx = 0, sy = 0, sz = 0, sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0; const n = pts.length;
+  for (const p of pts) { sx += p.x; sy += p.y; sz += p.z; sxx += p.x * p.x; syy += p.y * p.y; sxy += p.x * p.y; sxz += p.x * p.z; syz += p.y * p.z; }
+  const mx = sx / n, my = sy / n, mz = sz / n;
+  const cxx = sxx / n - mx * mx, cyy = syy / n - my * my, cxy = sxy / n - mx * my, cxz = sxz / n - mx * mz, cyz = syz / n - my * mz;
+  const det = cxx * cyy - cxy * cxy || 1e-9;
+  const a = (cxz * cyy - cyz * cxy) / det, b = (cyz * cxx - cxz * cxy) / det;
+  const slope = Math.hypot(a, b) * 100; // %
+  // L'eau descend dans la direction -grad ; azimut en degrés depuis le nord, sens horaire
+  const flowAz = (Math.atan2(-a, -b) * 180 / Math.PI + 360) % 360;
+  const zs = pts.map(p => p.z);
+  return {
+    pente: Math.round(slope * 10) / 10,
+    denivele: Math.round((Math.max(...zs) - Math.min(...zs)) * 10) / 10,
+    zmin: Math.min(...zs), zmax: Math.max(...zs),
+    sensEau: Math.round(flowAz), sensEauTexte: azText(flowAz),
+    plane: { a, b, c: mz - a * mx - b * my },
+    points: pts,
+  };
+}
+export const azText = az => ['le nord', 'le nord-est', "l'est", 'le sud-est', 'le sud', 'le sud-ouest', "l'ouest", 'le nord-ouest'][Math.round(az / 45) % 8];
+
+// ---------- Côtés de la parcelle : rue ou voisin ----------
+export function classifyEdges(parcel, neigh) {
+  const F = localFrame(parcel);
+  const ring = (parcel.geometry.type === 'MultiPolygon' ? parcel.geometry.coordinates[0][0] : parcel.geometry.coordinates[0]);
+  const edges = [];
+  for (let i = 0; i < ring.length - 1; i++) {
+    const A = ring[i], B = ring[i + 1];
+    const [ax, ay] = F.toXY(A), [bx, by] = F.toXY(B);
+    const L = Math.hypot(bx - ax, by - ay); if (L < 0.5) continue;
+    // Point au milieu, décalé de 2 m vers l'extérieur (on teste les deux côtés)
+    const mx = (ax + bx) / 2, my = (ay + by) / 2, nx = -(by - ay) / L, ny = (bx - ax) / L;
+    let out = F.toLL([mx + 2 * nx, my + 2 * ny]);
+    if (turf.booleanPointInPolygon(out, parcel)) out = F.toLL([mx - 2 * nx, my - 2 * ny]);
+    const voisin = neigh.some(n => turf.booleanPointInPolygon(out, n));
+    edges.push({ A, B, longueur: L, type: voisin ? 'limite' : 'voie' });
+  }
+  // Si aucun côté n'est détecté côté rue (parcelle enclavée ou voisins incomplets), on prend le plus long côté libre
+  if (!edges.some(e => e.type === 'voie') && edges.length) edges.reduce((m, e) => e.longueur > m.longueur ? e : m).type = 'voie';
+  return edges;
+}
+
+// ---------- Zone constructible au sol (après reculs et exclusions) ----------
+export function footprintZone(parcel, edges, rules, exclusions = []) {
+  let zone = turf.feature(parcel.geometry);
+  const cuts = [];
+  for (const e of edges) {
+    const d = e.type === 'voie' ? rules.reculVoie : rules.reculLimites;
+    if (d > 0) cuts.push(turf.buffer(turf.lineString([e.A, e.B]), d, { units: 'meters', steps: 4 }));
+  }
+  for (const x of exclusions) if (x?.geometry) cuts.push(x);
+  for (const c of cuts) {
+    try { const d = turf.difference(turf.featureCollection([zone, c])); if (!d) return null; zone = d; } catch {}
+  }
+  return zone;
+}
+
+// ---------- Implantations : barres de profondeur fixe, testées à plusieurs orientations ----------
+// rules : hauteur, ces (%), entreBatiments (m, peut valoir 'H/2'), epaisseur (m)
+export function scenarios(parcel, zone, rules, ter) {
+  if (!zone) return [];
+  const F = localFrame(parcel);
+  const parcelArea = turf.area(parcel);
+  const capEmprise = rules.ces > 0 ? parcelArea * rules.ces / 100 : Infinity;
+  const H = rules.hauteur, D = rules.epaisseur;
+  const gap = Math.max(rules.entreBatimentsMin || 0, rules.prospectRatio ? H * rules.prospectRatio : 0, 4);
+  const zoneXY = mapCoords(zone.geometry, c => F.toXY(c));
+  const niveaux = Math.max(1, Math.floor((H - 0.5) / 3));
+  const out = [];
+  for (let deg = 0; deg < 180; deg += 10) {
+    const a = deg * Math.PI / 180;
+    const zr = turf.feature(mapCoords(zoneXY, c => rot(c, -a)));
+    const [x0, y0, x1, y1] = turf.bbox(zr);
+    let best = null;
+    for (const phase of [0, 0.25, 0.5, 0.75]) {
+      const pieces = [];
+      for (let y = y0 + phase * (D + gap); y < y1; y += D + gap) {
+        const bar = turf.polygon([[[x0 - 1, y], [x1 + 1, y], [x1 + 1, y + D], [x0 - 1, y + D], [x0 - 1, y]]]);
+        let inter = null;
+        try { inter = turf.intersect(turf.featureCollection([zr, bar])); } catch {}
+        if (!inter) continue;
+        for (const poly of splitPolys(inter)) {
+          const ar = turf.area(toLLfeat(poly, F, a)); // aire réelle
+          const [bx0, by0, bx1, by1] = turf.bbox(poly);
+          if (ar >= 60 && (bx1 - bx0) >= 8 && (by1 - by0) >= Math.min(D, 6)) pieces.push({ poly, ar, len: bx1 - bx0 });
+        }
+      }
+      let total = pieces.reduce((s, p) => s + p.ar, 0);
+      if (total > capEmprise) { // on raccourcit les barres pour respecter l'emprise maximale
+        const k = capEmprise / total;
+        pieces.forEach(p => { p.poly = shorten(p.poly, k); p.ar *= k; });
+        total = capEmprise;
+      }
+      if (!best || total > best.total) best = { pieces, total, phase };
+    }
+    if (!best || !best.pieces.length) continue;
+    const blocs = best.pieces.map(p => toLLfeat(p.poly, F, a));
+    // Terrassement estimé : écart d'altitude du terrain sous chaque bloc (plan ajusté)
+    let terr = 0;
+    if (ter) for (const b of blocs) {
+      const zs = turf.coordAll(b).map(c => { const [x, y] = F.toXY(c); return ter.plane.a * x + ter.plane.b * y + ter.plane.c; });
+      terr += turf.area(b) * (Math.max(...zs) - Math.min(...zs)) / 2;
+    }
+    // Angle entre l'axe long des blocs et le sens d'écoulement de l'eau (0 = parallèle, l'eau passe entre les blocs)
+    const axeAz = (90 - deg + 360) % 180;
+    const angleEau = ter ? Math.abs(((axeAz - ter.sensEau) % 180 + 180) % 180) : null;
+    const barrage = ter ? Math.min(angleEau, 180 - angleEau) : null;
+    const emprise = best.total;
+    out.push({
+      orientation: deg, axeAz, blocs, emprise, niveaux, hauteur: H, gap,
+      sdp: emprise * niveaux * 0.9, // 10 % pour les murs et circulations communes
+      terrassement: Math.round(terr), barrageEau: barrage,
+      nbBlocs: blocs.length,
+    });
+  }
+  return out;
+}
+
+function splitPolys(f) {
+  return f.geometry.type === 'Polygon' ? [f] : f.geometry.coordinates.map(c => turf.polygon(c));
+}
+function toLLfeat(poly, F, a) {
+  return turf.feature(mapCoords(poly.geometry, c => F.toLL(rot(c, a))));
+}
+function shorten(poly, k) {
+  const [x0, y0, x1, y1] = turf.bbox(poly);
+  const cut = turf.polygon([[[x0 - 1, y0 - 1], [x0 + (x1 - x0) * k, y0 - 1], [x0 + (x1 - x0) * k, y1 + 1], [x0 - 1, y1 + 1], [x0 - 1, y0 - 1]]]);
+  try { return turf.intersect(turf.featureCollection([poly, cut])) || poly; } catch { return poly; }
+}
+
+// Choix : meilleure surface, moins de terrassement, laisse passer l'eau
+export function pickScenarios(list, ter) {
+  if (!list.length) return [];
+  const maxSdp = Math.max(...list.map(s => s.sdp));
+  const byS = [...list].sort((a, b) => b.sdp - a.sdp)[0];
+  const picks = [{ ...byS, label: 'Surface maximale', cle: 'surface' }];
+  if (ter && ter.pente >= 3) {
+    const ok = list.filter(s => s.sdp >= 0.85 * maxSdp);
+    const terr = [...ok].sort((a, b) => a.terrassement - b.terrassement)[0];
+    if (terr && terr.orientation !== byS.orientation) picks.push({ ...terr, label: 'Moins de terrassement', cle: 'terrassement' });
+    const eau = [...ok].sort((a, b) => a.barrageEau - b.barrageEau)[0];
+    if (eau && !picks.some(p => p.orientation === eau.orientation)) picks.push({ ...eau, label: "Laisse passer l'eau", cle: 'eau' });
+  }
+  return picks;
+}
+
+// Distance (m) entre la parcelle et une ligne
+export function distanceTo(parcel, line) {
+  try {
+    if (turf.booleanIntersects(parcel, line)) return 0;
+    const ring = turf.polygonToLine(parcel);
+    const rings = ring.type === 'FeatureCollection' ? ring.features : [ring];
+    let best = Infinity;
+    for (const c of turf.coordAll(line)) for (const r of rings) best = Math.min(best, turf.pointToLineDistance(c, r, { units: 'meters' }));
+    return Math.round(best);
+  } catch { return null; }
+}

@@ -3,291 +3,59 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Parcelle et PLU</title>
+<title>Faisabilité PLU</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="css/app.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<style>
-/* Prototype étape 1 : adresse -> parcelle -> carte -> zone PLU, prescriptions, servitudes, risques.
-   Toutes les données viennent d'API publiques gratuites appelées depuis le navigateur. */
-:root{--bg:#f6f5f2;--panel:#fff;--ink:#16181c;--muted:#5d6470;--line:#e2e0db;--accent:#0b5d63;--warn:#c8371e;--ok:#2f7d32}
-*{box-sizing:border-box;min-width:0}
-html,body{height:100%;margin:0}
-body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);display:grid;grid-template-columns:420px 1fr;overflow:hidden}
-aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;height:100%;overflow:hidden}
-header{padding:20px 20px 12px;border-bottom:1px solid var(--line)}
-h1{font-size:22px;line-height:1.15;margin:0 0 4px;letter-spacing:-.01em}
-.sub{color:var(--muted);font-size:13px;margin:0 0 12px}
-form{display:flex;gap:8px;position:relative}
-input{flex:1;font:16px system-ui,sans-serif;padding:10px 12px;border:1px solid #c9c6bf;border-radius:8px;background:#fff;color:var(--ink)}
-input:focus{outline:2px solid var(--accent);outline-offset:-1px}
-button{font:600 14px system-ui,sans-serif;padding:10px 14px;border-radius:8px;border:0;background:var(--accent);color:#fff;cursor:pointer}
-button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent);padding:6px 10px;font-size:13px}
-#sugg{position:absolute;top:46px;left:0;right:0;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.08);z-index:10;list-style:none;margin:0;padding:4px 0}
-#sugg li{padding:8px 12px;cursor:pointer;font-size:14px}
-#sugg li:hover,#sugg li.on{background:#eef5f5}
-.hint{font-size:12px;color:var(--muted);margin-top:8px}
-#out{overflow:auto;padding:16px 20px 24px;flex:1}
-.card{border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px;background:#fff}
-.card h2{font-size:13px;font-weight:600;color:var(--muted);margin:0 0 8px;text-transform:none}
-.big{font-size:20px;font-weight:700;line-height:1.2}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px}
-.kv dt{color:var(--muted)}
-.kv dd{margin:0;font-variant-numeric:tabular-nums}
-.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:#eef5f5;color:var(--accent);margin:0 4px 4px 0}
-.tag.w{background:#fbeae6;color:var(--warn)}
-ul.l{margin:0;padding-left:18px;font-size:14px}
-ul.l li{margin-bottom:4px}
-a{color:var(--accent)}
-.err{color:var(--warn);font-size:13px}
-.load{color:var(--muted);font-size:13px}
-.empty{color:var(--muted);font-size:14px;padding:8px 0}
-#map{height:100%;width:100%}
-.layers{position:absolute;top:12px;right:12px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px;display:flex;gap:4px;z-index:5;font-size:13px}
-.layers button{background:transparent;color:var(--ink);padding:6px 10px;font-weight:500}
-.layers button.on{background:var(--accent);color:#fff}
-main{position:relative;height:100%}
-.legend{position:absolute;left:12px;bottom:28px;background:rgba(255,255,255,.95);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;z-index:5}
-.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-2px}
-@media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:auto 55vh;overflow:auto;height:auto}aside{height:auto;max-height:none}main{height:55vh}}
-</style>
+<script src="https://unpkg.com/@turf/turf@7.2.0/turf.min.js"></script>
 </head>
 <body>
 <aside>
   <header>
-    <h1>Que peut-on construire ici ?</h1>
-    <p class="sub">Tapez une adresse, une référence cadastrale (ex. <b>75104 AB 12</b>) ou cliquez sur la carte.</p>
-    <form id="f" autocomplete="off">
-      <input id="q" placeholder="12 rue de la Paix, Bourges" aria-label="Adresse ou parcelle">
-      <button>Chercher</button>
+    <div class="top">
+      <h1>Que peut-on construire ici ?</h1>
+      <button class="icon" id="btnKey" title="Clé Claude">Clé IA</button>
+    </div>
+    <p class="sub">Une adresse, une référence cadastrale (ex. <b>69123 AB 62</b>) ou un clic sur la carte.</p>
+    <form class="search" id="f" autocomplete="off">
+      <input id="q" placeholder="20 rue de la République, Lyon" aria-label="Adresse ou parcelle">
+      <button>Analyser</button>
       <ul id="sugg" hidden></ul>
     </form>
-    <div class="hint">Sources : Géoplateforme IGN, API Carto (cadastre, Géoportail de l'Urbanisme), Géorisques.</div>
+    <div class="status" id="status">Sources : IGN, cadastre, Géoportail de l'Urbanisme, Géorisques, DVF.</div>
+    <div class="progress" id="prog" hidden><i></i></div>
   </header>
+  <nav class="tabs" id="tabs" hidden>
+    <button data-t="synthese" class="on">Synthèse</button>
+    <button data-t="regles">Règles</button>
+    <button data-t="contraintes">Contraintes</button>
+    <button data-t="implantation">Implantation</button>
+    <button data-t="bilan">Bilan</button>
+    <button data-t="rapport">Rapport</button>
+  </nav>
   <div id="out"><p class="empty">Aucune parcelle sélectionnée.</p></div>
 </aside>
 <main>
   <div id="map"></div>
-  <div class="layers" role="group" aria-label="Fond de carte">
-    <button data-b="plan" class="on">Plan</button><button data-b="ortho">Photo</button><button id="b3d">3D bâti</button>
+  <div class="layers" role="group" aria-label="Affichage">
+    <button data-b="plan" class="on">Plan</button><button data-b="ortho">Photo</button>
+    <button id="b3d">3D</button><button id="bGab" class="on">Gabarit</button><button id="bEau" class="on">Eau</button>
   </div>
-  <div class="legend"><div><i style="background:#0b5d63"></i>Parcelle</div><div><i style="background:#e0a800;opacity:.6"></i>Zone PLU</div></div>
+  <div class="legend">
+    <div><i style="background:#0b5d63"></i>Parcelle</div>
+    <div><i style="background:#2f7d32;opacity:.5"></i>Zone constructible au sol</div>
+    <div><i style="background:#e0752d"></i>Bâtiments du scénario</div>
+    <div><i style="background:#1f6fd1"></i>Cours d'eau, sens de la pente</div>
+  </div>
 </main>
-<script>
-{
-const $ = s => document.querySelector(s);
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const out = $('#out');
-const wmts = (layer, fmt, style='normal') => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=${style}&TILEMATRIXSET=PM&FORMAT=${fmt}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`;
-const empty = {type:'FeatureCollection',features:[]};
-
-const map = new maplibregl.Map({
-  container:'map',
-  center:[2.4,46.6], zoom:5.2, maxPitch:70,
-  style:{version:8,
-    sources:{
-      plan:{type:'raster',tiles:[wmts('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2','image/png')],tileSize:256,maxzoom:19,attribution:'© IGN Géoplateforme'},
-      ortho:{type:'raster',tiles:[wmts('ORTHOIMAGERY.ORTHOPHOTOS','image/jpeg')],tileSize:256,maxzoom:20,attribution:'© IGN Géoplateforme'},
-      cadastre:{type:'raster',tiles:[wmts('CADASTRALPARCELS.PARCELLAIRE_EXPRESS','image/png','PCI vecteur')],tileSize:256,minzoom:14,maxzoom:20},
-      zone:{type:'geojson',data:empty},
-      parcel:{type:'geojson',data:empty}
-    },
-    layers:[
-      {id:'plan',type:'raster',source:'plan'},
-      {id:'ortho',type:'raster',source:'ortho',layout:{visibility:'none'}},
-      {id:'cadastre',type:'raster',source:'cadastre',minzoom:15,paint:{'raster-opacity':.8}},
-      {id:'zone-fill',type:'fill',source:'zone',paint:{'fill-color':'#e0a800','fill-opacity':.18}},
-      {id:'zone-line',type:'line',source:'zone',paint:{'line-color':'#b38600','line-width':1.5,'line-dasharray':[2,2]}},
-      {id:'parcel-fill',type:'fill',source:'parcel',paint:{'fill-color':'#0b5d63','fill-opacity':.25}},
-      {id:'parcel-line',type:'line',source:'parcel',paint:{'line-color':'#0b5d63','line-width':3}}
-    ]}
-});
-map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'bottom-right');
-map.addControl(new maplibregl.ScaleControl({unit:'metric'}),'bottom-right');
-
-// Fond de carte
-document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => {
-  document.querySelectorAll('[data-b]').forEach(x => x.classList.toggle('on', x === b));
-  map.setLayoutProperty('plan','visibility', b.dataset.b === 'plan' ? 'visible' : 'none');
-  map.setLayoutProperty('ortho','visibility', b.dataset.b === 'ortho' ? 'visible' : 'none');
-});
-
-// Bâtiments 3D (tuiles vectorielles BD TOPO de la Géoplateforme)
-let on3d = false;
-$('#b3d').onclick = () => {
-  on3d = !on3d; $('#b3d').classList.toggle('on', on3d);
-  if (on3d && !map.getSource('bdtopo')) {
-    map.addSource('bdtopo',{type:'vector',tiles:['https://data.geopf.fr/tms/1.0.0/BDTOPO/{z}/{x}/{y}.pbf'],minzoom:15,maxzoom:19,attribution:'BD TOPO © IGN'});
-    map.addLayer({id:'bati3d',type:'fill-extrusion',source:'bdtopo','source-layer':'batiment',minzoom:15,
-      paint:{'fill-extrusion-color':'#c9c3b8','fill-extrusion-height':['coalesce',['get','hauteur'],6],'fill-extrusion-opacity':.85}},'parcel-fill');
-  }
-  if (map.getLayer('bati3d')) map.setLayoutProperty('bati3d','visibility', on3d ? 'visible' : 'none');
-  map.easeTo({pitch: on3d ? 60 : 0, bearing: on3d ? -20 : 0, duration:800});
-};
-
-async function getJSON(url){
-  const r = await fetch(url);
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return r.json();
-}
-const apicarto = (path, geom) => getJSON(`https://apicarto.ign.fr/api/${path}?geom=${encodeURIComponent(JSON.stringify(geom))}`);
-
-// Géocodage : Géoplateforme, puis API Adresse en secours
-async function geocode(q, limit=5){
-  const enc = encodeURIComponent(q);
-  try { return (await getJSON(`https://data.geopf.fr/geocodage/search?q=${enc}&limit=${limit}&index=address`)).features; }
-  catch(e){ return (await getJSON(`https://api-adresse.data.gouv.fr/search/?q=${enc}&limit=${limit}`)).features; }
-}
-
-// Autocomplétion
-const sugg = $('#sugg'); let tmr, items = [], sel = -1;
-$('#q').addEventListener('input', e => {
-  clearTimeout(tmr); const v = e.target.value.trim();
-  if (v.length < 4 || refParse(v)) { sugg.hidden = true; return; }
-  tmr = setTimeout(async () => {
-    try { items = await geocode(v, 6); } catch { items = []; }
-    sel = -1;
-    sugg.innerHTML = items.map((f,i) => `<li data-i="${i}">${esc(f.properties.label)}</li>`).join('');
-    sugg.hidden = !items.length;
-  }, 250);
-});
-$('#q').addEventListener('keydown', e => {
-  if (sugg.hidden) return;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp'){ e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-    sugg.querySelectorAll('li').forEach((li,i) => li.classList.toggle('on', i === sel)); }
-  if (e.key === 'Enter' && sel >= 0){ e.preventDefault(); pick(items[sel]); }
-  if (e.key === 'Escape') sugg.hidden = true;
-});
-sugg.addEventListener('mousedown', e => { const li = e.target.closest('li'); if (li) pick(items[+li.dataset.i]); });
-function pick(f){ sugg.hidden = true; $('#q').value = f.properties.label; const [lon,lat] = f.geometry.coordinates; analyse(lon, lat, f.properties.label); }
-
-// Référence cadastrale "INSEE SECTION NUMERO"
-function refParse(v){
-  const m = v.toUpperCase().match(/^(\d[\dAB]\d{3})\s*([0-9A-Z]{1,2})\s*(\d{1,4})$/);
-  return m && {insee:m[1], section:m[2].padStart(2,'0'), numero:m[3].padStart(4,'0')};
-}
-
-$('#f').addEventListener('submit', async e => {
-  e.preventDefault(); sugg.hidden = true;
-  const v = $('#q').value.trim(); if (!v) return;
-  const ref = refParse(v);
-  try {
-    if (ref){
-      out.innerHTML = '<p class="load">Recherche de la parcelle…</p>';
-      const fc = await getJSON(`https://apicarto.ign.fr/api/cadastre/parcelle?code_insee=${ref.insee}&section=${ref.section}&numero=${ref.numero}`);
-      if (!fc.features?.length) throw new Error('Parcelle introuvable');
-      return showParcel(fc.features[0], null);
-    }
-    const fs = await geocode(v, 1);
-    if (!fs.length) throw new Error('Adresse introuvable');
-    pick(fs[0]);
-  } catch(err){ out.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
-});
-
-map.on('click', e => analyse(e.lngLat.lng, e.lngLat.lat, null));
-
-async function analyse(lon, lat, label){
-  out.innerHTML = '<p class="load">Recherche de la parcelle…</p>';
-  try {
-    const fc = await apicarto('cadastre/parcelle', {type:'Point',coordinates:[lon,lat]});
-    if (!fc.features?.length) throw new Error('Aucune parcelle cadastrale à cet endroit (voirie ou domaine public ?)');
-    showParcel(fc.features[0], label);
-  } catch(err){ out.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
-}
-
-function bbox(g){ let a=[180,90,-180,-90];
-  const walk = c => typeof c[0] === 'number' ? (a=[Math.min(a[0],c[0]),Math.min(a[1],c[1]),Math.max(a[2],c[0]),Math.max(a[3],c[1])]) : c.forEach(walk);
-  walk(g.coordinates); return a; }
-function centroid(g){ const b = bbox(g); return [(b[0]+b[2])/2,(b[1]+b[3])/2]; }
-
-async function showParcel(p, label){
-  const pr = p.properties;
-  map.getSource('parcel').setData(p);
-  map.getSource('zone').setData(empty);
-  const b = bbox(p.geometry);
-  map.fitBounds([[b[0],b[1]],[b[2],b[3]]], {padding:120, maxZoom:18.5, duration:900});
-  const c = centroid(p.geometry), pt = {type:'Point',coordinates:c};
-  const idu = pr.idu || `${pr.code_dep||''}${pr.code_com||''}${pr.com_abs||'000'}${pr.section||''}${pr.numero||''}`;
-  out.innerHTML = `
-    <div class="card"><h2>Parcelle</h2>
-      <div class="big">${esc(pr.section)} ${esc(pr.numero)} · ${esc(pr.nom_com)}</div>
-      ${label ? `<div class="sub" style="margin:4px 0 8px">${esc(label)}</div>` : ''}
-      <dl class="kv"><dt>Surface cadastrale</dt><dd>${pr.contenance ? Number(pr.contenance).toLocaleString('fr-FR') + ' m²' : '—'}</dd>
-      <dt>Identifiant</dt><dd>${esc(idu)}</dd><dt>Code INSEE</dt><dd>${esc(pr.code_insee)}</dd></dl>
-    </div>
-    <div class="card" id="c-doc"><h2>Document d'urbanisme</h2><p class="load">Interrogation du Géoportail de l'Urbanisme…</p></div>
-    <div class="card" id="c-zone"><h2>Zone PLU</h2><p class="load">…</p></div>
-    <div class="card" id="c-presc"><h2>Prescriptions sur la parcelle</h2><p class="load">…</p></div>
-    <div class="card" id="c-sup"><h2>Servitudes d'utilité publique</h2><p class="load">…</p></div>
-    <div class="card" id="c-risk"><h2>Risques (Géorisques)</h2><p class="load">…</p></div>`;
-
-  const set = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = el.querySelector('h2').outerHTML + html; };
-  const fail = id => e => set(id, `<p class="err">Indisponible (${esc(e.message)})</p>`);
-
-  apicarto('gpu/document', pt).then(async fc => {
-    const docs = (fc.features || []).map(f => f.properties);
-    if (!docs.length) {
-      let rnu = null;
-      try { rnu = (await getJSON(`https://apicarto.ign.fr/api/gpu/municipality?insee=${pr.code_insee}`)).features?.[0]?.properties?.is_rnu; } catch {}
-      return set('c-doc', rnu ? '<p>La commune est au <b>RNU</b> (règlement national d\'urbanisme) : ce sont les règles par défaut du Code de l\'urbanisme qui s\'appliquent.</p>'
-        : '<p class="empty">Aucun document d\'urbanisme publié sur le Géoportail de l\'Urbanisme pour ce point. Il faut le demander en mairie.</p>');
-    }
-    const d = docs[0];
-    let det = null;
-    try { det = await getJSON(`https://www.geoportail-urbanisme.gouv.fr/api/document/${d.gpu_doc_id || d.id}/details`); } catch {}
-    const st = {EN_VIGUEUR:'En vigueur'}[det?.effectiveStatus] || det?.effectiveStatus || '';
-    const wm = det?.writingMaterials || {};
-    const pick = re => Object.entries(wm).filter(([n]) => re.test(n)).slice(0, 4);
-    const links = [...pick(/reglement/i).map(x => ['Règlement', ...x]), ...pick(/oap/i).map(x => ['OAP', ...x])]
-      .filter(([, , u]) => /^https:\/\//.test(u))
-      .map(([k, n, u]) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(k)} : ${esc(n)}</a></li>`).join('');
-    set('c-doc', `<div class="big">${esc(d.du_type)} ${st ? `<span class="tag">${esc(st)}</span>` : ''}</div>
-      <p style="margin:6px 0 8px">${esc(det?.title || d.grid_title || '')}</p>
-      <dl class="kv"><dt>Dernière procédure</dt><dd>${esc(det?.typeproc_title || '—')}</dd>
-      <dt>Publié sur le GPU</dt><dd>${esc(det?.publicationDate?.slice(0,10) || '—')}</dd>
-      <dt>Producteur</dt><dd>${esc(det?.producer || '—')}</dd></dl>
-      ${docs.length > 1 ? `<p class="hint">Autres documents sur ce point : ${docs.slice(1).map(x => esc(x.du_type)).join(', ')}</p>` : ''}
-      ${links ? `<ul class="l" style="margin-top:8px">${links}</ul>` : ''}
-      <p style="margin:8px 0 0"><a href="https://www.geoportail-urbanisme.gouv.fr/document/by-id/${esc(d.gpu_doc_id || d.id)}" target="_blank" rel="noopener">Voir sur le Géoportail de l'Urbanisme</a></p>`);
-  }).catch(fail('c-doc'));
-
-  apicarto('gpu/zone-urba', pt).then(fc => {
-    const z = fc.features?.[0];
-    if (!z) return set('c-zone', '<p class="empty">Pas de zonage trouvé sur ce point.</p>');
-    map.getSource('zone').setData(z);
-    const q = z.properties;
-    const typ = {U:'Zone urbaine',AUc:'À urbaniser (constructible)',AUs:'À urbaniser (stricte)',A:'Zone agricole',N:'Zone naturelle'}[q.typezone] || q.typezone;
-    const part = q.partition, did = q.gpu_doc_id;
-    const url = q.urlfic && /^https:\/\//.test(q.urlfic) ? q.urlfic
-      : (q.nomfic && part && did ? `https://data.geopf.fr/annexes/gpu/documents/${encodeURIComponent(part)}/${encodeURIComponent(did)}/${encodeURIComponent(q.nomfic)}` : '');
-    const pdf = url ? `<p style="margin:8px 0 0"><a href="${esc(url)}" target="_blank" rel="noopener">Ouvrir le règlement de la zone (PDF)</a></p>` : '';
-    set('c-zone', `<div class="big">${esc(q.libelle)} <span class="tag">${esc(typ)}</span></div>
-      <p style="margin:6px 0 8px">${esc(q.libelong || '')}</p>
-      <dl class="kv"><dt>Approuvé le</dt><dd>${esc(fmtDate(q.datappro))}</dd><dt>Validé le</dt><dd>${esc(fmtDate(q.datvalid))}</dd></dl>${pdf}`);
-  }).catch(fail('c-zone'));
-
-  apicarto('gpu/prescription-surf', p.geometry).then(fc => list('c-presc', fc, f => f.libelle || f.txt)).catch(fail('c-presc'));
-
-  Promise.allSettled(['gpu/assiette-sup-s','gpu/assiette-sup-l','gpu/assiette-sup-p'].map(x => apicarto(x, p.geometry))).then(rs => {
-    const feats = rs.flatMap(r => r.status === 'fulfilled' ? r.value.features || [] : []);
-    if (rs.every(r => r.status === 'rejected')) return set('c-sup', '<p class="err">Indisponible</p>');
-    list('c-sup', {features:feats}, f => [f.suptype && f.suptype.toUpperCase(), f.nomsuplitt || f.nomass || f.libelle].filter(Boolean).join(' · '));
-  });
-
-  getJSON(`https://georisques.gouv.fr/api/v1/gaspar/risques?latlon=${c[0]},${c[1]}`).then(j => {
-    const r = j.data?.[0]?.risques_detail || [];
-    set('c-risk', r.length ? r.map(x => `<span class="tag w">${esc(x.libelle_risque_long)}</span>`).join('') + '<p class="hint">Risques recensés sur la commune (base GASPAR).</p>'
-      : '<p class="empty">Aucun risque recensé sur la commune.</p>');
-  }).catch(fail('c-risk'));
-}
-
-function list(id, fc, lab){
-  const seen = new Set(), rows = [];
-  (fc.features || []).forEach(f => { const t = lab(f.properties || {}); if (t && !seen.has(t)) { seen.add(t); rows.push(t); } });
-  const el = document.getElementById(id); if (!el) return;
-  el.innerHTML = el.querySelector('h2').outerHTML + (rows.length ? `<ul class="l">${rows.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p class="empty">Aucune.</p>');
-}
-function fmtDate(d){ if (!d) return '—'; const s = String(d); const m = s.match(/^(\d{4})(\d{2})(\d{2})$/) || s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : s; }
-}
-</script>
+<dialog id="dlgKey">
+  <h2>Clé Claude (facultative)</h2>
+  <p>Sans clé, l'outil lit le règlement par recherche de mots-clés et rédige une synthèse automatique. Avec une clé, Claude lit vraiment le règlement de la zone, cite chaque article, puis relie les constats et propose des parades.</p>
+  <p>La clé reste dans ce navigateur (stockage local) et n'est envoyée qu'à api.anthropic.com. Créez-en une sur console.anthropic.com.</p>
+  <input id="keyIn" type="password" placeholder="sk-ant-..." autocomplete="off">
+  <div class="row"><button class="ghost" id="keyDel" type="button">Effacer</button><button class="ghost" id="keyCancel" type="button">Annuler</button><button id="keySave" type="button">Enregistrer</button></div>
+</dialog>
+<div id="report"></div>
+<script type="module" src="js/app.js"></script>
 </body>
 </html>
