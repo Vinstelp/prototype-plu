@@ -29,10 +29,10 @@ const OUTILS = [{
   default_config: { enabled: true, permission_policy: { type: 'auto' } },
   configs: [{ name: 'web_search', enabled: true }, { name: 'web_fetch', enabled: true }],
 }];
-// Sous-agent : vérifie un lot d'affirmations aux sources (modèle plus rapide et moins cher)
+// Sous-agent généraliste, moins cher : l'agent principal décide seul s'il lui confie quelque chose, et quoi
 const VERIFICATEUR = {
-  name: 'Vérificateur de sources',
-  description: "Vérifie un lot d'affirmations sur une parcelle aux sources officielles (cadastre, PLU, Géorisques, patrimoine, Sitadel, DVF) et rend, pour chacune, statut, valeur vérifiée et source avec page. Lui donner les affirmations, les références de la parcelle et les adresses des pièces.",
+  name: 'Chercheur',
+  description: "Agent plus rapide et moins cher, avec recherche web et lecture de PDF. Fait une recherche ou une vérification précise qu'on lui confie et rapporte ce qu'il trouve, avec ses sources.",
   model: 'claude-sonnet-5-5',
   system: VERIF_PROMPT,
   tools: OUTILS,
@@ -47,10 +47,10 @@ const AGENT = {
   tools: OUTILS,
   skills: [{ type: 'anthropic', skill_id: 'pdf' }],
 };
-// Délégation : seulement au vérificateur ; pas de workflows (coût maîtrisé, le plafond de session couvre tout)
+// Délégation libre : au Chercheur ou à une copie de lui-même, à sa guise ; pas de workflows (coût maîtrisé, le plafond de session couvre tout)
 const multiagent = verifId => ({
   type: 'multiagent_20261001',
-  subagents: { type: 'enabled', predefined_agents: [verifId], inline_agents: { type: 'disabled' } },
+  subagents: { type: 'enabled', predefined_agents: [verifId, { type: 'self' }], inline_agents: { type: 'disabled' } },
   workflows: { type: 'disabled' },
 });
 const ENVIRONNEMENT = { name: 'prototype-plu', config: { type: 'cloud', networking: { type: 'unrestricted' } } };
