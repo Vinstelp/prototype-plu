@@ -36,6 +36,31 @@ export const RNU_RULES = {
   origine: 'rnu',
 };
 
+// RNU (et cartes communales, qui renvoient au RNU) : règles déduites des articles R111-16, R111-17 et R111-28
+// et de la hauteur moyenne des bâtiments voisins (BD TOPO)
+export function rnuRules(existant, cc) {
+  const hs = (existant?.autour || []).map(f => f.properties.hauteur).filter(h => h >= 2.5 && h <= 40);
+  const moy = hs.length ? hs.reduce((a, b) => a + b, 0) / hs.length : null;
+  const H = moy ? Math.min(15, Math.max(6, Math.round(moy * 2) / 2)) : 9;
+  return {
+    ...DEFAULT_RULES,
+    hauteur: H,
+    hauteurSource: `RNU art. R111-28 : pas plus haut que la moyenne des constructions voisines${moy ? ` (BD TOPO : ${hs.length} bâtiments autour, ${moy.toFixed(1).replace('.', ',')} m en moyenne)` : ' (pas de voisin mesuré, 9 m retenus)'} : hauteur à justifier`,
+    ces: 0, cesSource: "RNU : pas d'emprise maximale",
+    reculLimites: Math.max(3, H / 2), reculLimitesSource: `RNU art. R111-17 : D ≥ max(3 m, H/2), soit ${Math.max(3, H / 2)} m, sauf construction sur la limite`,
+    reculVoie: 0, reculVoieSource: "RNU art. R111-16 : pas de recul imposé, mais la hauteur ne dépasse pas la distance à l'alignement opposé",
+    prospectVoie: 1, prospectVoieAjout: 0, prospectVoieSource: "RNU art. R111-16 : H ≤ L (distance à l'alignement opposé)",
+    pleineTerre: 0, pleineTerreSource: 'RNU : pas de minimum',
+    notes: [
+      cc ? 'Carte communale : seuls les secteurs constructibles accueillent des constructions nouvelles ; le reste du droit applicable est le RNU.' : 'Commune au RNU : constructibilité limitée aux parties actuellement urbanisées (L111-3).',
+      'R111-2 : projet refusé s\'il expose à un risque (ruissellement, inondation).',
+      'R111-5 : desserte et accès sûrs (visibilité, sécurité).',
+      'R111-27 : aspect et insertion dans le paysage.',
+    ],
+    origine: cc ? 'cc' : 'rnu',
+  };
+}
+
 let pdfjsPromise;
 async function pdfjs() {
   pdfjsPromise ||= import(PDFJS).then(m => { m.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; return m; });

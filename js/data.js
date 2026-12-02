@@ -31,10 +31,34 @@ export async function reverse(lon, lat) {
   try { return (await getJSON(`https://data.geopf.fr/geocodage/reverse?lon=${lon}&lat=${lat}&index=address&limit=1`)).features?.[0]?.properties?.label || null; } catch { return null; }
 }
 
-export async function parcelAt(lon, lat) {
+export async function parcelAt(lon, lat, rayon = 0) {
   const fc = await apicarto('cadastre/parcelle', { type: 'Point', coordinates: [lon, lat] });
-  return fc.features?.[0] || null;
+  if (fc.features?.[0] || !rayon) return fc.features?.[0] || null;
+  // Point sur la voirie (adresse sans numéro) : parcelle la plus proche dans le rayon
+  const around = await apicarto('cadastre/parcelle', turf.circle([lon, lat], rayon / 1000, { steps: 16 }).geometry);
+  const d = f => { try { return turf.pointToLineDistance([lon, lat], turf.polygonToLine(f).type === 'Feature' ? turf.polygonToLine(f) : turf.polygonToLine(f).features[0], { units: 'meters' }); } catch { return 1e9; } };
+  return (around.features || []).sort((a, b) => d(a) - d(b))[0] || null;
 }
+
+// Plusieurs parcelles contiguës (unité foncière) : une seule géométrie, la liste des numéros dans les propriétés
+export function fusion(parcels) {
+  if (parcels.length === 1) return parcels[0];
+  let g = parcels[0];
+  for (const p of parcels.slice(1)) { try { g = turf.union(turf.featureCollection([g, p])) || g; } catch {} }
+  const p0 = parcels[0].properties;
+  const geometry = g.geometry.type === 'MultiPolygon' && g.geometry.coordinates.length > 1
+    ? g.geometry // parcelles non contiguës : on garde le multipolygone
+    : g.geometry.type === 'MultiPolygon' ? { type: 'Polygon', coordinates: g.geometry.coordinates[0] } : g.geometry;
+  return turf.feature(geometry, { ...p0, numeros: parcels.map(p => p.properties.numero), sections: parcels.map(p => p.properties.section), idus: parcels.map(p => p.properties.idu), contenance: parcels.reduce((t, p) => t + (p.properties.contenance || 0), 0) });
+}
+// « section I n° 763, 764 » pour l'affichage
+export function refTexte(p, court = false) {
+  const sec = String(p.section).replace(/^0+/, '');
+  const nums = (p.numeros || [p.numero]).map(n => parseInt(n, 10));
+  return court ? `${sec} ${nums.join(', ')}` : `section ${sec} n° ${nums.join(', ')}`;
+}
+// Corrige les libellés mal encodés du Géoportail (« ChÃ¢teau » → « Château »)
+export const fixEnc = t => { if (!t || !/Ã|Â/.test(t)) return t; try { return decodeURIComponent(escape(t)); } catch { return t; } };
 
 export async function parcelByRef(insee, section, numero) {
   const fc = await getJSON(`https://apicarto.ign.fr/api/cadastre/parcelle?code_insee=${insee}&section=${section}&numero=${numero}`);
@@ -44,18 +68,19 @@ export async function parcelByRef(insee, section, numero) {
 // Parcelles qui touchent la parcelle (pour savoir quels côtés donnent sur la rue)
 export async function neighbours(parcel) {
   const fc = await apicarto('cadastre/parcelle', turf.buffer(parcel, 3, { units: 'meters' }).geometry);
-  const id = parcel.properties.idu;
-  return (fc.features || []).filter(f => f.properties.idu !== id);
+  const ids = parcel.properties.idus || [parcel.properties.idu];
+  return (fc.features || []).filter(f => !ids.includes(f.properties.idu));
 }
 
 // ---------- Urbanisme ----------
 export async function gpuAll(parcel, pt) {
   const g = parcel.geometry;
-  const [doc, zone, psurf, plin, ppct, info, supS, supL, supP] = await Promise.allSettled([
+  const [doc, zone, psurf, plin, ppct, info, supS, supL, supP, scc] = await Promise.allSettled([
     apicarto('gpu/document', pt), apicarto('gpu/zone-urba', pt),
     apicarto('gpu/prescription-surf', g), apicarto('gpu/prescription-lin', g), apicarto('gpu/prescription-pct', g),
     apicarto('gpu/info-surf', g),
     apicarto('gpu/assiette-sup-s', g), apicarto('gpu/assiette-sup-l', g), apicarto('gpu/assiette-sup-p', g),
+    apicarto('gpu/secteur-cc', g),
   ]);
   const feats = r => r.status === 'fulfilled' ? (r.value.features || []) : [];
   const docs = feats(doc).map(f => f.properties);
@@ -67,9 +92,14 @@ export async function gpuAll(parcel, pt) {
   if (!docs.length) {
     try { rnu = (await getJSON(`https://apicarto.ign.fr/api/gpu/municipality?insee=${parcel.properties.code_insee}`)).features?.[0]?.properties?.is_rnu; } catch {}
   }
+  // Carte communale : pas de zones mais des secteurs constructibles (01) ou non (02), et le RNU s'applique
+  const cc = docs[0]?.du_type === 'CC';
+  const secteurs = feats(scc);
+  const secteurPt = secteurs.find(f => { try { return turf.booleanPointInPolygon(pt, f); } catch { return false; } }) || secteurs.find(f => f.properties.typesect === '01') || secteurs[0] || null;
+  for (const f of [...feats(supS), ...feats(supL), ...feats(supP)]) f.properties.nomsuplitt = fixEnc(f.properties.nomsuplitt);
   return {
-    docs, details, rnu,
-    zone: feats(zone)[0] || null,
+    docs, details, rnu, cc, secteurs,
+    zone: feats(zone)[0] || (cc && secteurPt ? { ...secteurPt, properties: { ...secteurPt.properties, typezone: secteurPt.properties.typesect === '01' ? 'U' : secteurPt.properties.typesect === '02' ? 'N' : 'AUs', cc: true } } : null),
     prescriptions: [...feats(psurf), ...feats(plin), ...feats(ppct)],
     infos: feats(info),
     sup: [...feats(supS), ...feats(supL), ...feats(supP)],
@@ -191,7 +221,7 @@ async function lastMillesimes() {
 }
 export async function permis(parcel, adresse) {
   const q = parcel.properties, mils = await lastMillesimes();
-  const sec = q.section.replace(/^0+/, ''), num = parseInt(q.numero, 10);
+  const sec = q.section.replace(/^0+/, ''), nums = (q.numeros || [q.numero]).map(n => parseInt(n, 10));
   const norm = x => (x || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   const m = /^(\d+)\s*(?:bis|ter|[a-z])?\s+(.+?)(?:\s+\d{5}.*)?$/i.exec(adresse || '');
   const voie = m ? norm(m[2]) : null, numVoie = m ? m[1] : null;
@@ -202,7 +232,7 @@ export async function permis(parcel, adresse) {
       let j; try { j = await getJSON(url); } catch { try { await new Promise(r => setTimeout(r, 1200)); j = await getJSON(url); } catch { echecs.push(f.nature); break; } }
       for (const r of j.data || []) {
         let surParcelle = false;
-        for (let i = 1; i <= 25 && r['SEC_CADASTRE' + i]; i++) if (r['SEC_CADASTRE' + i].replace(/^0+/, '') === sec && parseInt(r['NUM_CADASTRE' + i], 10) === num) surParcelle = true;
+        for (let i = 1; i <= 25 && r['SEC_CADASTRE' + i]; i++) if (r['SEC_CADASTRE' + i].replace(/^0+/, '') === sec && nums.includes(parseInt(r['NUM_CADASTRE' + i], 10))) surParcelle = true;
         const memeAdresse = voie && norm(r.ADR_LIBVOIE_TER).includes(voie) && norm(r.ADR_NUM_TER).split(' ')[0] === numVoie;
         const item = {
           nature: f.nature, type: (f.type && r[f.type]) || f.defType, numero: r[f.num], etat: ETATS[r[f.etat]] || '', date: r.DPC_AUT,

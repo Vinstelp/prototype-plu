@@ -1,9 +1,9 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES } from './data.js?v=1796197225';
-import { plancheHTML, plan, axo } from './planche.js?v=1796197225';
-import { axeTexte } from './parti.js?v=1796197225';
+import { SOURCES, refTexte } from './data.js?v=1796198057';
+import { plancheHTML, plan, axo, permisRecent } from './planche.js?v=1796198057';
+import { axeTexte } from './parti.js?v=1796198057';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -14,7 +14,7 @@ export function reportHTML(S, level, img, h) {
   const P = S.partiIA || S.parti || { decisions: [], lecture: [], arbitrages: [], a_eviter: [] };
   const ri = P.recoIdx >= 0 ? P.recoIdx : S.selIdx, reco = S.picks[ri];
   const date = new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-  const ref = `${p.nom_com} · ${String(p.section).replace(/^0+/, '')} ${parseInt(p.numero, 10)}`;
+  const ref = `${p.nom_com} · ${refTexte(p, true)}`;
   const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
   const k = v => `${fmt(v / 1000)} k€`;
   const ia = x => x ? '<span class="rp-tag">Raisonnement Claude</span>' : '<span class="rp-tag rp-tag-l">Raisonnement par règles, sans clé IA</span>';
@@ -65,7 +65,7 @@ export function reportHTML(S, level, img, h) {
         ${S.existant?.emprise ? `<dt>Existant</dt><dd>≈ ${fmt(S.existant.sdp)} m², ${S.existant.niveauxMax} niveaux</dd>` : ''}</dl></div>
     </div>
     <h3>Scénarios comparés</h3>
-    <div class="rp-scs">${S.picks.map((x, i) => { const q = pc(x); return `<div class="rp-sc${i === ri ? ' rp-sc-on' : ''}"><div class="pl-sct">${'ABCD'[i]} · ${esc(x.label)}${i === ri ? ' · retenu' : ''}</div>${axo(S, x.etages, 220, 130, { small: true })}
+    <div class="rp-scs">${(pa => pa ? `<div class="rp-sc"><div class="pl-sct">Permis accordé</div><div class="rp-scm">${esc(pa.type)} n° ${esc(pa.numero)}, ${esc(pa.date)} : ${pa.logements || 1} logement(s), ${fmt(pa.surfHab)} m²${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain` : ''}</div><div class="rp-pour">+ déjà accepté par la mairie, valable 3 ans</div></div>` : '')(permisRecent(S))}${S.picks.map((x, i) => { const q = pc(x); return `<div class="rp-sc${i === ri ? ' rp-sc-on' : ''}"><div class="pl-sct">${'ABCD'[i]} · ${esc(x.label)}${i === ri ? ' · retenu' : ''}</div>${axo(S, x.etages, 220, 130, { small: true })}
       <div class="rp-scm">${fmt(x.sdp)} m² · ${x.niveaux} niv. · ${x.nbBlocs} bât. · axe ${axeTexte(x.axeAz)}</div>
       ${q.pour.length ? `<div class="rp-pour">+ ${q.pour.map(esc).join(', ')}</div>` : ''}${q.contre.length ? `<div class="rp-contre">− ${q.contre.map(esc).join(', ')}</div>` : ''}</div>`; }).join('')}
       ${S.existant?.emprise ? `<div class="rp-sc"><div class="pl-sct">Conserver l'existant</div>${axo(S, [], 220, 130, { small: true, existant: true })}<div class="rp-scm">≈ ${fmt(S.existant.sdp)} m² existants</div><div class="rp-pour">+ pas de démolition${reco && S.existant.sdp > reco.sdp ? ', plus de surface que le neuf' : ''}</div></div>` : ''}</div>

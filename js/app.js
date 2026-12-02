@@ -1,11 +1,11 @@
-import * as D from './data.js?v=1796197225';
-import * as Geo from './geo.js?v=1796197225';
-import * as R from './rules.js?v=1796197225';
-import * as A from './analysis.js?v=1796197225';
-import * as RL from './relecture.js?v=1796197225';
-import { reportHTML } from './report.js?v=1796197225';
-import * as PA from './parti.js?v=1796197225';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796197225';
+import * as D from './data.js?v=1796198057';
+import * as Geo from './geo.js?v=1796198057';
+import * as R from './rules.js?v=1796198057';
+import * as A from './analysis.js?v=1796198057';
+import * as RL from './relecture.js?v=1796198057';
+import { reportHTML } from './report.js?v=1796198057';
+import * as PA from './parti.js?v=1796198057';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796198057';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -65,12 +65,24 @@ const toggle = (btn, layers, cb) => btn.onclick = () => { const on = !btn.classL
 toggle($('#b3d'), ['bati3d'], on => map.easeTo({ pitch: on ? 60 : 0, bearing: on ? -25 : 0, duration: 800 }));
 toggle($('#bGab'), ['buildable', 'buildable-line', 'blocks']);
 toggle($('#bEau'), ['eau', 'flow', 'flow-head']);
-map.on('click', e => { if (!busyClick) analyseAt(e.lngLat.lng, e.lngLat.lat, null); });
+map.on('click', e => { if (busyClick) return; if (S?.ajout) return ajouterParcelle(e.lngLat.lng, e.lngLat.lat); analyseAt(e.lngLat.lng, e.lngLat.lat, null); });
 let busyClick = false;
 
 // ---------------- Recherche ----------------
 const sugg = $('#sugg'); let tmr, items = [], sel = -1;
-const refParse = v => { const m = v.toUpperCase().replace(/\s+/g, ' ').trim().match(/^(\d[\dAB]\d{3})\s*(?:\d{3}\s*)?([0-9A-Z]{1,2})\s*(\d{1,4})$/); return m && { insee: m[1], section: m[2].padStart(2, '0'), numero: m[3].padStart(4, '0') }; };
+// Référence cadastrale : « 80495 I 763 », « 80495000I0763 », ou plusieurs numéros « 80495 I 763, 764 et 765 »
+const refParse = v => {
+  const t = v.toUpperCase().replace(/\s+/g, ' ').trim();
+  const idus = t.split(/\s*[,;+]\s*|\s+ET\s+/);
+  if (idus.length > 1 && idus.every(x => /^\d[\dAB]\d{3}\d{3}[0-9A-Z]{2}\d{4}$/.test(x.replace(/\s/g, '')))) {
+    const r = idus.map(x => x.replace(/\s/g, '')); // liste d'identifiants complets
+    return { insee: r[0].slice(0, 5), section: r[0].slice(8, 10), numeros: r.map(x => x.slice(10)) };
+  }
+  const m = t.match(/^(\d[\dAB]\d{3})\s*(?:\d{3}\s*)?([0-9A-Z]{1,2})\s*(\d{1,4}(?:\s*(?:[,;/+-]|\bET\b)?\s*\d{1,4})*)$/);
+  if (!m) return null;
+  return { insee: m[1], section: m[2].padStart(2, '0'), numeros: m[3].split(/[^\d]+/).filter(Boolean).map(n => n.padStart(4, '0')) };
+};
+$('#q').placeholder = 'Adresse, ou parcelles : 80495 I 763, 764, 765';
 $('#q').addEventListener('input', e => {
   clearTimeout(tmr); const v = e.target.value.trim();
   if (v.length < 4 || refParse(v)) { sugg.hidden = true; return; }
@@ -92,7 +104,13 @@ $('#f').addEventListener('submit', async e => {
   const v = $('#q').value.trim(); if (!v) return;
   try {
     const ref = refParse(v);
-    if (ref) { status('Recherche de la parcelle…'); const p = await D.parcelByRef(ref.insee, ref.section, ref.numero); if (!p) throw new Error('Parcelle introuvable'); return run(p, null); }
+    if (ref) {
+      status(ref.numeros.length > 1 ? `Recherche des ${ref.numeros.length} parcelles…` : 'Recherche de la parcelle…');
+      const ps = await Promise.all(ref.numeros.map(n => D.parcelByRef(ref.insee, ref.section, n)));
+      const manque = ref.numeros.filter((n, i) => !ps[i]);
+      if (manque.length) throw new Error(`Parcelle${manque.length > 1 ? 's' : ''} introuvable${manque.length > 1 ? 's' : ''} : section ${ref.section.replace(/^0+/, '')} n° ${manque.map(n => parseInt(n, 10)).join(', ')}`);
+      return run(D.fusion(ps), null, ps);
+    }
     const fs = await D.geocode(v, 1); if (!fs.length) throw new Error('Adresse introuvable'); pick(fs[0]);
   } catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
 });
@@ -117,15 +135,34 @@ function status(html, pct) {
 // ---------------- Pipeline ----------------
 async function analyseAt(lon, lat, label) {
   status('Recherche de la parcelle…');
-  try { const p = await D.parcelAt(lon, lat); if (!p) throw new Error('Aucune parcelle cadastrale ici (voirie ou domaine public ?)'); run(p, label); }
+  try {
+    const p = await D.parcelAt(lon, lat, label ? 40 : 0); if (!p) throw new Error('Aucune parcelle cadastrale ici (voirie ou domaine public ?)');
+    const approx = !turf.booleanPointInPolygon([lon, lat], p);
+    const pr = run(p, label);
+    if (approx) S.approx = true;
+    await pr;
+  }
   catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
 }
 
-async function run(parcel, label) {
+// Unité foncière : ajouter ou retirer une parcelle voisine d'un clic sur la carte
+async function ajouterParcelle(lon, lat) {
+  try {
+    const p = await D.parcelAt(lon, lat); if (!p) return;
+    const m = S.membres || [S.parcel];
+    const k = m.findIndex(x => x.properties.idu === p.properties.idu);
+    const nv = k >= 0 ? m.filter((_, i) => i !== k) : [...m, p];
+    if (!nv.length) return;
+    if (nv.some(x => x.properties.code_insee !== nv[0].properties.code_insee)) throw new Error('Parcelle dans une autre commune');
+    run(D.fusion(nv), S.label, nv); S.ajout = true;
+  } catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
+}
+
+async function run(parcel, label, membres) {
   const id = ++runId;
   const pt = turf.pointOnFeature(parcel).geometry;
   const [lon, lat] = pt.coordinates;
-  S = { rulesErr: null, parcel, label, pt, lon, lat, parcelArea: turf.area(parcel), perimetre: turf.length(turf.polygonToLine(parcel), { units: 'meters' }), rules: { ...R.DEFAULT_RULES }, rulesState: 'attente', bilanP: {}, synthAI: null, aiState: null, selIdx: 0, startedAt: new Date() };
+  S = { rulesErr: null, parcel, label, pt, lon, lat, parcelArea: turf.area(parcel), perimetre: turf.length(turf.polygonToLine(parcel), { units: 'meters' }), rules: { ...R.DEFAULT_RULES }, rulesState: 'attente', bilanP: {}, synthAI: null, aiState: null, selIdx: 0, startedAt: new Date(), membres: membres || [parcel] };
   $('#tabs').hidden = false;
   await mapReady; if (id !== runId) return;
   src('parcel').setData(parcel); ['zone', 'buildable', 'blocks', 'eau', 'flow', 'existant'].forEach(s => src(s).setData(EMPTY));
@@ -151,7 +188,7 @@ async function run(parcel, label) {
   if (S.existant?.batiments?.length) src('existant').setData(turf.featureCollection(S.existant.batiments.map(b => b.f)));
   src('eau').setData(turf.featureCollection(S.eau.map(e => e.f)));
   drawFlow();
-  if (S.gpu.rnu) { S.rules = { ...R.RNU_RULES }; S.rulesState = 'rnu'; }
+  if (S.gpu.rnu || S.gpu.cc) { S.rules = R.rnuRules(S.existant, S.gpu.cc); S.rulesState = S.gpu.cc ? 'cc' : 'rnu'; }
   recompute();
   status('Données collectées. Lecture du règlement…', 45);
   await readReglement(false);
@@ -170,6 +207,10 @@ function exclusions() {
     else if (/inconstructib/i.test(t) && !doublonPAPAG(p)) ex.push(p);
   }
   if (S.rules.reculCimetiere > 0) for (const c of S.cimetieres) if (c.dist <= S.rules.reculCimetiere + 5) { try { ex.push(turf.buffer(c.f, S.rules.reculCimetiere, { units: 'meters' })); } catch {} }
+  if (S.gpu.cc && S.gpu.secteurs?.length) { // hors secteur constructible de la carte communale
+    const zc = S.gpu.secteurs.filter(f => f.properties.typesect === '01');
+    try { let u = zc[0]; for (const f of zc.slice(1)) u = turf.union(turf.featureCollection([u, f])) || u; const d = u ? turf.difference(turf.featureCollection([turf.feature(S.parcel.geometry), u])) : S.parcel; if (d) ex.push(d); } catch {}
+  }
   for (const e of S.eau) if (e.dist <= (S.rules.reculCoursEau || 0) + 5) { try { ex.push(turf.buffer(e.f, S.rules.reculCoursEau, { units: 'meters' })); } catch {} }
   return ex;
 }
@@ -181,6 +222,8 @@ function recompute() {
   S.surfReculs = (() => { const z = ex.length ? Geo.footprintZone(S.parcel, S.edges, r, []) : S.buildable; return z ? turf.area(z) : 0; })();
   S.allScen = Geo.scenarios(S.parcel, S.buildable, r, S.ter, S.voies);
   S.picks = Geo.pickScenarios(S.allScen, S.ter);
+  // Tissu pavillonnaire ou RNU : on propose aussi des maisons individuelles
+  if (S.gpu.cc || S.gpu.rnu || r.hauteur <= 10) { try { const m = Geo.maisons(S.parcel, S.buildable, r, S.ter, S.voies); if (m) S.picks.push(m); } catch (e) { console.warn(e); } }
   // Parti d'aménagement : implantation conseillée et pourquoi (ajoutée aux scénarios si elle est nouvelle)
   const parti = () => {
     try { S.parti = PA.partiLocal(S); } catch (e) { S.parti = null; console.warn(e); }
@@ -201,6 +244,7 @@ function recompute() {
 
 async function readReglement(force) {
   const id = runId;
+  if (S.gpu.cc) { S.rulesState = 'cc'; finish(); return; } // carte communale : pas de règlement écrit, RNU
   if (!S.zone) { S.rulesState = S.gpu.rnu ? 'rnu' : 'pas-de-zone'; finish(); return; }
   const url = D.reglementUrl(S.zone, S.gpu.details);
   if (!url) { S.rulesState = 'pas-de-pdf'; render(); finish(); return; }
@@ -277,7 +321,7 @@ async function relire(id, key) {
 function dossier() {
   const s = S.picks[S.selIdx];
   return {
-    parcelle: { ref: `${S.parcel.properties.section} ${S.parcel.properties.numero}`, commune: S.parcel.properties.nom_com, surface_m2: Math.round(S.parcelArea), adresse: S.label },
+    parcelle: { ref: D.refTexte(S.parcel.properties), nb_parcelles: S.membres?.length || 1, commune: S.parcel.properties.nom_com, surface_m2: Math.round(S.parcelArea), adresse: S.label },
     plu: { document: S.gpu.details?.title || S.gpu.docs[0]?.du_type, zone: S.zone?.properties?.libelle, description: S.zone?.properties?.libelong, rnu: S.gpu.rnu },
     regles: S.rules,
     contraintes: S.constats,
@@ -321,7 +365,7 @@ const vClass = v => ({ 'favorable': 'favorable', 'favorable sous conditions': 's
 function render() {
   if (!S) return;
   const p = S.parcel.properties;
-  if (!S.gpu) { out.innerHTML = `<div class="card"><h2>Parcelle</h2><div class="big">${esc(p.section)} ${esc(p.numero)} · ${esc(p.nom_com)}</div><p class="load">Collecte des données en cours…</p></div>`; return; }
+  if (!S.gpu) { out.innerHTML = `<div class="card"><h2>Parcelle</h2><div class="big">${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}</div><p class="load">Collecte des données en cours…</p></div>`; return; }
   out.innerHTML = ({ synthese: vSynthese, regles: vRegles, contraintes: vContraintes, implantation: vImplantation, bilan: vBilan, rapport: vRapport })[tab]();
   bind();
 }
@@ -330,7 +374,9 @@ function vSynthese() {
   const s = S.picks[S.selIdx], z = S.zone?.properties, syn = S.synthAI || S.synth, p = S.parcel.properties;
   const ai = S.synthAI ? '<span class="tag">Analyse Claude</span>' : S.aiState === 'en-cours' ? '<span class="tag">Claude analyse…</span>' : '<span class="tag">Synthèse automatique</span>';
   return `
-  <div class="card"><h2>Parcelle ${esc(p.section)} ${esc(p.numero)} · ${esc(p.nom_com)}${S.label ? ` · ${esc(S.label)}` : ''}</h2>
+  <div class="card"><h2>${(S.membres?.length || 1) > 1 ? `${S.membres.length} parcelles` : 'Parcelle'} ${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}${S.label ? ` · ${esc(S.label)}` : ''}</h2>
+    ${S.approx ? `<p class="hint" style="margin:0 0 6px">Adresse sans numéro : la parcelle la plus proche du point de la rue a été retenue. Cliquez sur la bonne parcelle si ce n'est pas elle.</p>` : ''}
+    <p class="hint" style="margin:0 0 8px">${S.ajout ? '<b>Cliquez sur la carte</b> sur une parcelle pour l\'ajouter (ou la retirer). ' : ''}<button class="ghost" id="btnAjout">${S.ajout ? 'Terminer la sélection' : 'Ajouter ou retirer des parcelles voisines'}</button>${(S.membres?.length || 1) > 1 ? ` Terrain de ${fmt(S.parcelArea)} m² au total.` : ''}</p>
     <div class="huge">${S.bloque ? `Zone ${esc(z.libelle)} : non constructible` : s ? `${fmt(s.sdp)} m²` : 'Non constructible en l\'état'}</div>
     <div class="hint" style="margin-top:2px">${S.bloque ? `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'} : construction neuve en principe interdite.${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}` : s ? `de surface de plancher possible, ${s.niveaux} niveaux (R+${s.niveaux - 1}), ${s.nbBlocs} bâtiment(s)` : ''}</div>
     <p style="margin:10px 0 0"><span class="verdict ${vClass(syn.verdict)}">${esc(syn.verdict)}</span> ${ai}</p>
@@ -364,7 +410,7 @@ function vRelecture() {
 }
 
 function rulesBadge() {
-  return ({ 'attente': 'en attente', 'pdf': 'lecture du PDF…', 'ia': 'Claude lit le règlement…', 'ok-ia': 'lues par Claude, avec articles', 'ok-motifs': 'lues par mots-clés, à vérifier', 'rnu': "règles nationales (RNU)", 'pas-de-zone': 'pas de zone trouvée, valeurs par défaut', 'pas-de-pdf': 'règlement introuvable, valeurs par défaut', 'zone-introuvable': 'zone absente du PDF, valeurs par défaut', 'erreur': 'erreur de lecture, valeurs par défaut' })[S.rulesState] || S.rulesState;
+  return ({ 'attente': 'en attente', 'pdf': 'lecture du PDF…', 'ia': 'Claude lit le règlement…', 'ok-ia': 'lues par Claude, avec articles', 'ok-motifs': 'lues par mots-clés, à vérifier', 'rnu': "règles nationales (RNU)", 'cc': 'carte communale : règles nationales (RNU)', 'pas-de-zone': 'pas de zone trouvée, valeurs par défaut', 'pas-de-pdf': 'règlement introuvable, valeurs par défaut', 'zone-introuvable': 'zone absente du PDF, valeurs par défaut', 'erreur': 'erreur de lecture, valeurs par défaut' })[S.rulesState] || S.rulesState;
 }
 
 const RULE_FIELDS = [
@@ -510,6 +556,7 @@ function bind() {
   out.querySelectorAll('[data-scen]').forEach(b => b.onclick = () => { S.selIdx = +b.dataset.scen; S.selManuel = true; recompute(); });
   $('#btnRead')?.addEventListener('click', () => readReglement(false).then(() => {}));
   $('#btnKey2')?.addEventListener('click', () => $('#btnKey').click());
+  $('#btnAjout')?.addEventListener('click', () => { S.ajout = !S.ajout; render(); });
   $('#btnApercu')?.addEventListener('click', async () => {
     await plancheCSS();
     $('#apercu').className = 'pl-apercu';

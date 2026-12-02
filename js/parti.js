@@ -1,8 +1,9 @@
 // Parti d'aménagement : à partir des contraintes croisées (eau, pente, soleil, rue, voisins, patrimoine),
 // on déduit comment implanter et orienter les logements, et pourquoi. Version par règles (sans clé),
 // puis version Claude (avec clé) qui reprend le même format.
-import { localFrame, azText } from './geo.js?v=1796197225';
-import { askClaude } from './rules.js?v=1796197225';
+import { localFrame, azText } from './geo.js?v=1796198057';
+import { askClaude } from './rules.js?v=1796198057';
+import { permisRecent } from './planche.js?v=1796198057';
 
 const cote = az => azText(az).replace(/^l'|^le /, '');
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -64,7 +65,11 @@ function noter(S, L) {
 export function partiLocal(S) {
   const r = S.rules, ter = S.ter, ex = S.existant, L = lecture(S);
   const N = noter(S, L);
-  const reco = N?.best;
+  // En RNU ou carte communale, dans un tissu de maisons, on part sur de l'individuel plutôt qu'un collectif
+  const mais = S.picks?.find(p => p.cle === 'maisons');
+  const rural = (S.gpu?.cc || S.gpu?.rnu) && mais;
+  const reco = rural ? mais : N?.best;
+  const pa = permisRecent(S);
   const D = []; const lec = []; const arb = []; const eviter = [];
   const add = (theme, decision, parce_que, source) => D.push({ theme, decision, parce_que, source });
   const obs = (observation, consequence, source) => lec.push({ observation, consequence, source });
@@ -85,14 +90,21 @@ export function partiLocal(S) {
   if (ex?.emprise > 0) obs(`Il y a déjà ${fmt(ex.sdp)} m² de plancher environ (${ex.niveauxMax} niveaux${ex.logements ? `, ${ex.logements} logements` : ''}).`, reco && ex.sdp > reco.sdp ? 'Les règles actuelles permettraient de reconstruire moins que l\'existant : démolir ferait perdre de la surface.' : 'Le neuf permet plus que l\'existant, mais il faudra libérer le terrain.', 'BD TOPO (IGN)');
   if (S.eau?.[0]?.dist <= 100) obs(`${S.eau[0].nom || 'Un cours d\'eau'} passe à ${S.eau[0].dist} m.`, 'Sol potentiellement humide, risque de remontée : éviter les sous-sols, garder le bas du terrain en pleine terre.', 'BD TOPO, hydrographie');
 
+  if (pa) obs(`Un permis de construire a été accordé (n° ${pa.numero}, ${pa.date}) : ${pa.logements || 1} logement(s), ${fmt(pa.surfHab)} m² créés${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain déclaré` : ''}.`, "C'est la référence la plus sûre : la mairie a déjà accepté ce projet. Tout autre projet devra faire au moins aussi bien sur l'insertion et l'accès.", 'Sitadel (SDES)');
+  const risqueEau = (S.risques?.commune || []).filter(x => /inondation|coulée|ruissel/i.test(x));
+  if (risqueEau.length) obs(`La commune est exposée : ${risqueEau.slice(0, 2).join(', ').toLowerCase()}.`, "Le ruissellement est à localiser sur le terrain (étude communale, zonage pluvial) : il peut fixer où l'on ne construit pas.", 'Géorisques, GASPAR');
+  if (S.gpu?.cc || S.gpu?.rnu) obs(S.gpu.cc ? `Carte communale : le terrain est en secteur ${S.zone?.properties?.libelle || '?'}${S.zone?.properties?.typesect === '01' ? ' (constructible)' : ''}.` : 'Commune au RNU.', `Pas de règlement local : hauteur à justifier par les voisins (R111-28, ${fmt(r.hauteur, 1)} m retenus), ${fmt(r.reculLimites, 1)} m des limites sauf sur limite (R111-17).`, S.gpu.cc ? "Géoportail de l'Urbanisme et RNU" : 'RNU');
+
   // 2. Décisions
+  if (rural) add('Programme', `Des maisons individuelles (individuel groupé) plutôt qu'un petit collectif : ${mais.nbBlocs} maison(s) de ${mais.niveaux > 1 ? 'R+1' : 'plain-pied'} tiennent dans l'espace constructible.`, `Parce que le RNU aligne la hauteur sur les constructions voisines (R111-28)${S.dvf?.maisons ? ` et que le marché local est fait de maisons (${S.dvf.maisons.n} ventes autour)` : ''}.`, 'RNU et BD TOPO');
+  if (pa) add('Permis', `Partir du permis accordé (${fmt(pa.surfHab)} m²) : le mettre en œuvre, le transférer ou le modifier plutôt que tout recommencer.`, 'Parce qu\'un permis de construire reste valable 3 ans (prorogeable deux fois un an) et que la mairie a déjà validé ce gabarit.', 'Sitadel, code de l\'urbanisme R424-17 et R424-21');
   if (reco) {
     const pq = [];
     if (N.wEau && reco.barrageEau != null) pq.push(reco.barrageEau <= 25 ? `il est presque parallèle à la pente (${fmt(reco.barrageEau)}° d'écart avec l'écoulement), donc l'eau passe entre les bâtiments au lieu de buter contre une façade` : `il reste à ${fmt(reco.barrageEau)}° de l'écoulement : un caniveau ou une noue en amont sera nécessaire`);
     const sol = angle180(reco.axeAz, 90);
     pq.push(sol <= 25 ? 'ses grandes façades regardent le nord et le sud : séjours au sud, chambres au nord, soleil l\'hiver et protection facile l\'été' : sol >= 65 ? 'ses façades regardent l\'est et l\'ouest : logements traversants, soleil du matin et du soir' : `ses façades regardent le ${facadesTexte(reco.axeAz)}, un bon compromis d'ensoleillement`);
     if (N.urbain && angle180(reco.axeAz, L.rue.az) <= 20) pq.push('il suit la rue et tient le front bâti');
-    add('Orientation', `${reco.nbBlocs > 1 ? `${reco.nbBlocs} bâtiments allongés` : 'Un bâtiment allongé'} selon un axe ${axeTexte(reco.axeAz)}, de ${fmt(r.epaisseur)} m d'épaisseur.`, `Parce ${/^[aeiouéh]/i.test(pq[0]) ? "qu'" : 'que '}${pq.join(', et ')}.`, 'Calcul sur 18 orientations testées');
+    add('Orientation', reco.cle === 'maisons' ? `${reco.nbBlocs > 1 ? `${reco.nbBlocs} maisons` : 'Une maison'} de 10 × 8 m, faîtage selon un axe ${axeTexte(reco.axeAz)}, séparées par des jardins.` : `${reco.nbBlocs > 1 ? `${reco.nbBlocs} bâtiments allongés` : 'Un bâtiment allongé'} selon un axe ${axeTexte(reco.axeAz)}, de ${fmt(r.epaisseur)} m d'épaisseur.`, `Parce ${/^[aeiouéh]/i.test(pq[0]) ? "qu'" : 'que '}${pq.join(', et ')}.`, 'Calcul sur 18 orientations testées');
     if (N.wEau) {
       const surf = S.allScen.filter(s => s.sdp >= 0.8 * N.max).reduce((m, s) => s.sdp > m.sdp ? s : m, reco);
       if (surf !== reco && surf.barrageEau > reco.barrageEau + 20) arb.push(`L'orientation qui donne le plus de surface (${fmt(surf.sdp)} m², axe ${axeTexte(surf.axeAz)}) se met en travers de l'eau (${fmt(surf.barrageEau)}°). On préfère perdre ${fmt(surf.sdp - reco.sdp)} m² pour laisser passer le ruissellement.`);
@@ -118,9 +130,9 @@ export function partiLocal(S) {
   if (S.risques?.rga?.codeExposition === '3') eviter.push({ erreur: 'Des fondations superficielles classiques', pourquoi: 'Les argiles sont fortement exposées au retrait-gonflement : étude G1 puis fondations adaptées.' });
   if (N?.wEau && N.wEau >= 0.2) eviter.push({ erreur: 'Une barre en travers de la pente', pourquoi: 'Elle fait barrage à l\'eau : inondation des rez-de-chaussée et litiges avec le voisin du bas.' });
 
-  const idx = reco ? S.picks.findIndex(p => p.orientation === reco.orientation) : -1;
-  const phrase = reco ? `${reco.nbBlocs > 1 ? `${reco.nbBlocs} bâtiments` : 'Un bâtiment'} d'axe ${axeTexte(reco.axeAz)}${ter?.pente >= 2 ? ', dans le sens de la pente' : ''}, ${L.rue ? (r.reculVoie <= 1 ? 'à l\'alignement sur rue' : `en retrait de ${fmt(r.reculVoie, 1)} m de la rue`) : ''}${ter?.pente >= 2 ? `, jardins en bas vers ${ter.sensEauTexte}` : ''} : environ ${fmt(reco.sdp)} m² de plancher sur ${reco.niveaux} niveaux.` : 'Aucune implantation neuve ne tient avec les règles retenues : voir l\'existant et les points bloquants.';
-  return { source: 'regles', phrase_cle: phrase, lecture: lec, decisions: D, arbitrages: arb, a_eviter: eviter, reco, recoIdx: idx, pourquoi_scenario: reco ? `Meilleur compromis entre surface (${fmt(reco.sdp)} m², soit ${fmt(100 * reco.sdp / N.max)} % du maximum)${N.wEau ? ', écoulement de l\'eau' : ''}, soleil${N.urbain ? ' et alignement sur la rue' : ''}.` : '' };
+  const idx = reco ? S.picks.findIndex(p => p === reco || ((reco.cle ? p.cle === reco.cle : p.cle !== 'maisons') && p.orientation === reco.orientation)) : -1;
+  const phrase = reco ? `${pa ? `Sur la base du permis accordé (${fmt(pa.surfHab)} m²) : ` : ''}${reco.cle === 'maisons' ? (reco.nbBlocs > 1 ? `${reco.nbBlocs} maisons` : 'Une maison') : reco.nbBlocs > 1 ? `${reco.nbBlocs} bâtiments` : 'Un bâtiment'} d'axe ${axeTexte(reco.axeAz)}${ter?.pente >= 2 ? ', dans le sens de la pente' : ''}, ${L.rue ? (r.reculVoie <= 1 ? 'à l\'alignement sur rue' : `en retrait de ${fmt(r.reculVoie, 1)} m de la rue`) : ''}${ter?.pente >= 2 ? `, jardins en bas vers ${ter.sensEauTexte}` : ''} : environ ${fmt(reco.sdp)} m² de plancher sur ${reco.niveaux} niveaux.` : 'Aucune implantation neuve ne tient avec les règles retenues : voir l\'existant et les points bloquants.';
+  return { source: 'regles', phrase_cle: phrase, lecture: lec, decisions: D, arbitrages: arb, a_eviter: eviter, reco, recoIdx: idx, pourquoi_scenario: rural ? `Des maisons s'insèrent dans le tissu voisin, ce que demande le RNU (R111-27 et R111-28). Un volume compact donnerait plus de surface (${fmt(N?.max || 0)} m²) mais risquerait un refus pour défaut d'insertion.` : reco ? `Meilleur compromis entre surface (${fmt(reco.sdp)} m², soit ${fmt(100 * reco.sdp / N.max)} % du maximum)${N.wEau ? ', écoulement de l\'eau' : ''}, soleil${N.urbain ? ' et alignement sur la rue' : ''}.` : '' };
 }
 
 // ---------- Version Claude ----------

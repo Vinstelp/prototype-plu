@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796197225';
+import { askClaude } from './rules.js?v=1796198057';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -16,11 +16,17 @@ export function analyse(ctx) {
   if (!gpu.docs.length) add('Règlement', gpu.rnu ? 'info' : 'majeur', gpu.rnu ? 'Commune au RNU' : "Pas de document d'urbanisme publié",
     gpu.rnu ? "Pas de PLU : ce sont les règles nationales qui s'appliquent, avec une constructibilité limitée aux parties déjà urbanisées." : "Aucun PLU trouvé sur le Géoportail de l'Urbanisme : il faut le demander en mairie avant de conclure.",
     "Géoportail de l'Urbanisme");
-  if (z.typezone === 'A' || z.typezone === 'N') add('Règlement', 'bloquant', `Zone ${z.libelle} : ${z.typezone === 'A' ? 'agricole' : 'naturelle'}`, "Les constructions nouvelles y sont en principe interdites, sauf exceptions très encadrées.", `PLU, zone ${z.libelle}`, "Vérifier les secteurs de taille et de capacité limitées (STECAL) ou une évolution du PLU.");
+  if (gpu.cc) {
+    const zc = (gpu.secteurs || []).filter(f => f.properties.typesect === '01');
+    add('Règlement', z.typesect === '01' ? 'info' : 'bloquant', `Carte communale : ${z.typesect === '01' ? 'secteur constructible' : z.libelle ? `secteur ${z.libelle} (non constructible)` : 'secteur non trouvé'}`,
+      `La commune a une carte communale${gpu.docs[0]?.name ? ` (${gpu.docs[0].name})` : ''} : elle délimite où l'on peut construire, et les règles de construction sont celles du RNU (R111-16 à R111-28).${zc.length && gpu.secteurs.length > zc.length ? ' Une partie du terrain est hors secteur constructible.' : ''}`,
+      `Géoportail de l'Urbanisme, carte communale, secteur ${z.libelle || '?'}`, z.typesect === '01' ? '' : "Les constructions nouvelles sont interdites hors secteur constructible, sauf extension de l'existant et équipements.");
+  }
+  if (!gpu.cc && (z.typezone === 'A' || z.typezone === 'N')) add('Règlement', 'bloquant', `Zone ${z.libelle} : ${z.typezone === 'A' ? 'agricole' : 'naturelle'}`, "Les constructions nouvelles y sont en principe interdites, sauf exceptions très encadrées.", `PLU, zone ${z.libelle}`, "Vérifier les secteurs de taille et de capacité limitées (STECAL) ou une évolution du PLU.");
   if (z.typezone === 'AUs') add('Règlement', 'bloquant', 'Zone à urbaniser stricte', "Elle ne s'ouvre qu'après une modification ou une révision du PLU.", `PLU, zone ${z.libelle}`, "Se renseigner sur le calendrier d'ouverture à l'urbanisation auprès de la collectivité.");
   if (z.typezone === 'AUc') add('Règlement', 'mineur', 'Zone à urbaniser ouverte', "Constructible, souvent sous condition d'une opération d'ensemble et du respect de l'OAP.", `PLU, zone ${z.libelle}`, "Lire l'OAP du secteur avant de dessiner le plan masse.");
   if (rules.origine === 'defaut') add('Règlement', 'majeur', 'Règles chiffrées non lues', "Hauteur, emprise et reculs sont des valeurs par défaut : le volume calculé est indicatif.", 'Prototype', "Lancer la lecture du règlement (onglet Règles) ou saisir les valeurs à la main.");
-  for (const n of rules.notes || []) add('Règlement', 'mineur', 'Point du règlement', n, 'Règlement de zone');
+  for (const n of rules.notes || []) add('Règlement', 'mineur', rules.origine === 'cc' || rules.origine === 'rnu' ? 'Règle nationale (RNU)' : 'Point du règlement', n, rules.origine === 'cc' || rules.origine === 'rnu' ? "Code de l'urbanisme, RNU" : 'Règlement de zone');
   const ebc = gpu.prescriptions.filter(p => /bois|EBC|espace boisé/i.test(`${p.properties.libelle} ${p.properties.txt}`) || p.properties.typepsc === '01');
   if (ebc.length) add('Règlement', 'majeur', 'Espace boisé classé sur la parcelle', "Aucune construction ni défrichement possible dans son périmètre ; il est retiré de la surface constructible.", 'PLU, prescription EBC', "Implanter le bâti hors du périmètre boisé ; il compte souvent dans la pleine terre.");
   const papag = ctx.papag || [];

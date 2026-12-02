@@ -1,6 +1,7 @@
 // Planche de synthèse d'une page (paysage) : plan des contraintes, enveloppe 3D, scénarios, vigilance.
 // Tout est dessiné en SVG à partir des géométries, pour s'imprimer net sans dépendre de la carte.
-import { localFrame } from './geo.js?v=1796197225';
+import { localFrame } from './geo.js?v=1796198057';
+import { refTexte } from './data.js?v=1796198057';
 
 const C = { bleu: '#0e4c6e', ciel: '#9fd3ef', vert: '#7cbf7a', orange: '#e0752d', gris: '#8d939b', grisC: '#c9cdd2', eau: '#1f6fd1', rouge: '#c8371e' };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -143,31 +144,48 @@ export function plancheHTML(S) {
   const ex = S.existant;
   // scénarios : les variantes calculées, plus « conserver l'existant » s'il y a du bâti
   const PA = S.partiIA || S.parti || {}, ri = PA.recoIdx >= 0 ? PA.recoIdx : S.selIdx;
-  const choix = S.picks.map((s, i) => ({ s, i })).filter(x => x.i < 2 || x.i === ri).slice(0, 3);
-  const sc = choix.map(({ s, i: j }, i) => ({ t: `${'ABC'[i]} · ${s.label}${j === ri ? ' (retenu)' : ''}`, sous: `${fmt(s.sdp)} m² de plancher, ${s.niveaux} niv., ${s.nbBlocs} bât.`, svg: axo(S, s.etages, 210, 120, { small: true }) }));
+  const sc = [];
+  // un permis accordé récemment est le premier scénario : c'est la référence connue
+  const pa = permisRecent(S);
+  if (pa) {
+    const m = S.picks.find(x => x.cle === 'maisons'), b0 = m?.blocs?.[0];
+    sc.push({ t: `Permis accordé : ${fmt(pa.surfHab)} m²`, sous: `${pa.logements > 1 ? `${pa.logements} logements` : 'Maison individuelle'}, ${pa.type} du ${pa.date}${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain` : ''}`, svg: axo(S, b0 ? m.etages.filter(e => turf.booleanIntersects(e.poly, b0)) : [], 210, 120, { small: true }) });
+  }
+  const ordre = [ri, S.picks.findIndex(x => x.cle === 'maisons'), ...S.picks.map((_, i) => i)].filter((i, k, a) => i >= 0 && a.indexOf(i) === k);
+  for (const j of ordre) { if (sc.length >= 3) break; const s = S.picks[j];
+    sc.push({ t: `${s.cle === 'maisons' ? 'Individuel groupé' : s.cle === 'surface' ? 'Volume compact' : s.label}${j === ri ? ' (retenu)' : ''}`, sous: `${s.cle === 'maisons' ? `${s.nbBlocs} maisons, ` : ''}${fmt(s.sdp)} m² de plancher, ${s.niveaux} niv.${s.cle === 'maisons' ? '' : `, ${s.nbBlocs} bât.`}`, svg: axo(S, s.etages, 210, 120, { small: true }) }); }
+  sc.forEach((x, i) => { x.t = `${'ABC'[i]} · ${x.t}`; });
   if (ex?.emprise > 0 && sc.length < 3) sc.push({ t: `${'ABC'[sc.length]} · Conserver l'existant`, sous: `≈ ${fmt(ex.sdp)} m² existants${ex.logements ? `, ${ex.logements} logts` : ''}, réhabilitation ou surélévation`, svg: axo(S, [], 210, 120, { small: true, existant: true }) });
   if (!sc.length) sc.push({ t: 'Aucun volume neuf', sous: 'Les règles retenues ne laissent pas de place : voir les points de vigilance', svg: axo(S, [], 210, 120, { small: true, existant: true }) });
-  const vig = [...S.constats.filter(c => c.gravite === 'bloquant' || c.gravite === 'majeur'), ...S.constats.filter(c => c.gravite === 'mineur')].slice(0, 4);
+  const vig = [...S.constats.filter(c => c.gravite === 'bloquant' || c.gravite === 'majeur'), ...S.constats.filter(c => c.gravite === 'mineur' && !/RNU/.test(c.titre))].slice(0, 4);
+  const rnu = ['cc', 'rnu'].includes(S.rules.origine), R = S.rules;
+  const regles = rnu ? `${S.gpu?.cc ? 'carte communale, donc RNU' : 'RNU'} : hauteur ${fmt(R.hauteur, 1)} m à justifier par les voisins (R111-28), D ≥ max(3 m, H/2) = ${fmt(R.reculLimites, 1)} m aux limites sauf sur limite (R111-17), H ≤ L sur rue (R111-16), insertion dans le paysage (R111-27).`
+    : `hauteur ${fmt(R.hauteur, 1)} m, emprise ${R.ces ? R.ces + ' %' : 'non limitée'}, recul rue ${fmt(R.reculVoie, 1)} m, limites ${fmt(R.reculLimites, 1)} m, pleine terre ${R.pleineTerre} %${R.prospectVoie ? `, prospect H ≤ ${R.prospectVoie}×L + ${R.prospectVoieAjout} m` : ''}.`;
+  const risqueEau = (S.risques?.commune || []).filter(x => /inondation|coulée|ruissel/i.test(x));
   const doutes = (S.relIA?.doutes || S.controles || []).filter(x => x.gravite !== 'faible').slice(0, 3);
   // ce que le client doit nous transmettre, déduit des manques
   const tr = [];
+  if (S.gpu?.cc) tr.push('Un extrait de la carte communale et les éventuelles prescriptions locales.');
+  if (risqueEau.length || S.ter?.pente >= 2) tr.push('Toute information sur le ruissellement : étude, zonage pluvial, préconisations.');
   if (/graphique|plan des hauteurs|défaut/i.test(S.rules.hauteurSource || '')) tr.push('La hauteur autorisée lue sur le plan des hauteurs du PLU (ou un certificat d\'urbanisme).');
   if (S.ter?.pente >= 4 || S.ter?.denivele >= 2) tr.push(`Un relevé topographique (pente de ${fmt(S.ter.pente, 1)} %, ${fmt(S.ter.denivele, 1)} m de dénivelé estimés).`);
   else tr.push('Un relevé de géomètre (limites, niveaux, réseaux) pour caler l\'implantation.');
   if (S.gpu?.sup?.some(s => /^ac/i.test(s.properties.suptype || ''))) tr.push("Tout échange déjà eu avec l'Architecte des Bâtiments de France.");
   if (ex?.emprise > 0) tr.push('Les plans et l\'occupation du bâtiment existant (baux, logements occupés).');
   if (S.constats.some(c => /attente|OAP/i.test(c.titre))) tr.push("L'orientation d'aménagement (OAP) du secteur et l'avis de la mairie sur le projet attendu.");
-  tr.push('Vos objectifs : programme, nombre de logements, budget, calendrier.');
+  tr.splice(5); tr.push('Vos objectifs : programme, nombre de logements, budget, calendrier.');
   return `<div class="planche">
   <div class="pl-head"><div class="pl-t">Simulation du gabarit constructible</div>
-    <div class="pl-s">${esc(p.nom_com)} (${esc(p.code_dep)}) · ${esc(rue || 'parcelle')} · section ${esc(p.section.replace(/^0+/, ''))} n° ${esc(parseInt(p.numero, 10))} · ${fmt(S.parcelArea)} m² · ${date}</div></div>
+    <div class="pl-s">${esc(p.nom_com)} (${esc(p.code_dep)}) · ${esc(rue || 'parcelle')} · ${esc(refTexte(p))} · ${fmt(S.parcelArea)} m² · ${date}</div></div>
   <div class="pl-grid">
     <section class="pl-box"><h3>1. Contraintes en plan</h3>
       <div class="pl-ctx"><b>Contexte connu</b><ul>
-        <li>${z ? `Zone ${esc(z.libelle)}${z.libelong ? ' : ' + esc(z.libelong.slice(0, 70)) : ''}` : S.gpu?.rnu ? 'Règlement national d\'urbanisme' : 'Zone non trouvée'}</li>
-        <li>${esc(d?.title ? d.title.replace(/Plan Local d'Urbanisme/i, 'PLU').slice(0, 70) : (S.gpu?.docs?.[0]?.du_type || ''))}</li>
+        <li>${S.gpu?.cc ? `Carte communale, secteur ${esc(z?.libelle || '?')}${z?.libelong ? ` (${esc(z.libelong.toLowerCase())})` : ''}` : z ? `Zone ${esc(z.libelle)}${z.libelong ? ' : ' + esc(z.libelong.slice(0, 70)) : ''}` : S.gpu?.rnu ? 'Règlement national d\'urbanisme' : 'Zone non trouvée'}</li>
+        <li>${S.gpu?.cc || S.gpu?.rnu ? 'Règles du Règlement national d\'urbanisme (RNU)' : esc(d?.title ? d.title.replace(/Plan Local d'Urbanisme/i, 'PLU').slice(0, 70) : (S.gpu?.docs?.[0]?.du_type || ''))}</li>
         <li>${ex?.emprise ? `Bâti existant : ${fmt(ex.emprise)} m² au sol, ${ex.niveauxMax} niv.${ex.logements ? `, ${ex.logements} logts` : ''}` : 'Terrain sans bâti repéré'}</li>
-        <li>${permis ? `${esc(permis.type || '')} ${esc(permis.numero || '')} (${esc(permis.date || '')}, ${esc(permis.etat)})` : 'Aucun permis enregistré depuis 2013'}</li>
+        <li>${permis ? `${esc(permis.type || '')} n° ${esc(permis.numero || '')} ${esc(permis.etat)} (${esc(permis.date || '')})${permis.surfHab ? ` : ${permis.logements || 1} logt, ${fmt(permis.surfHab)} m²${permis.surfaceTerrain ? ` sur ${fmt(permis.surfaceTerrain)} m² de terrain déclaré` : ''}` : ''}` : 'Aucun permis enregistré depuis 2013'}</li>
+        ${(S.membres?.length || 1) > 1 ? `<li>Unité foncière de ${S.membres.length} parcelles, ${fmt(S.parcelArea)} m²</li>` : ''}
+        ${risqueEau.length ? `<li>Risques connus sur la commune : ${esc(risqueEau.slice(0, 2).join(', ').toLowerCase())}</li>` : ''}
       </ul></div>
       ${plan(S, 520, 250, { blocs: S.picks[ri]?.blocs })}
       <div class="pl-leg"><span><i style="border:2px dashed ${C.bleu}"></i>Limite de parcelle (cadastre)</span><span><i class="h"></i>Bandes de recul</span><span><i style="background:#d7eef9;border:1px solid ${C.bleu}"></i>Espace constructible</span><span><i style="background:${C.grisC}"></i>Bâti voisin</span><span><i style="background:${C.gris};opacity:.6"></i>Bâti existant</span><span><i style="background:${C.orange}"></i>Implantation proposée</span>${S.ter?.pente >= 1.5 ? `<span><i style="background:${C.eau}"></i>Ruissellement</span>` : ''}</div>
@@ -182,8 +200,9 @@ export function plancheHTML(S) {
   <div class="pl-grid pl-bas">
     <section class="pl-box pl-v"><h3>Principales règles et points de vigilance</h3><ul>
       ${PA.phrase_cle ? `<li class="pl-parti"><b>Parti proposé</b> : ${esc(PA.phrase_cle)}</li>` : ''}
-      <li><b>Règles</b> : hauteur ${fmt(S.rules.hauteur, 1)} m, emprise ${S.rules.ces ? S.rules.ces + ' %' : 'non limitée'}, recul rue ${fmt(S.rules.reculVoie, 1)} m, limites ${fmt(S.rules.reculLimites, 1)} m, pleine terre ${S.rules.pleineTerre} %${S.rules.prospectVoie ? `, prospect H ≤ ${S.rules.prospectVoie}×L + ${S.rules.prospectVoieAjout} m` : ''}.</li>
+      <li><b>${rnu ? 'Urbanisme' : 'Règles'}</b> : ${esc(regles)}</li>
       ${vig.map(c => `<li><b>${esc(c.domaine)}</b> : ${esc(c.titre)}${c.parade ? ` → ${esc(cut(c.parade, 110))}` : ''}</li>`).join('')}
+      <li><b>Accès et réseaux</b> : accès depuis la rue à organiser (visibilité, sécurité, R111-5), gestion des eaux pluviales, capacité des réseaux (eau, assainissement, électricité) à confirmer en mairie.</li>
       ${doutes.slice(0, 2).map(x => `<li class="pl-dt"><b>À vérifier</b> : ${esc(cut(x.point, 130))}</li>`).join('')}
     </ul></section>
     <section class="pl-box pl-tr"><h3>Éléments complémentaires à nous transmettre</h3><ul>${tr.slice(0, 6).map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>
@@ -194,6 +213,12 @@ export function plancheHTML(S) {
 }
 
 // Feuille de style de la planche, chargée une seule fois
+// Permis accordé (non annulé) depuis moins de 4 ans sur le terrain
+export function permisRecent(S) {
+  const lim = new Date(); lim.setFullYear(lim.getFullYear() - 4);
+  return (S.permis?.ici || []).find(x => x.type === 'PC' && x.surfHab > 0 && !/annul/.test(x.etat) && (x.date || '') >= lim.toISOString().slice(0, 7)) || null;
+}
+
 export function plancheCSS() {
   const ex = document.getElementById('planche-css');
   if (ex) return Promise.resolve();

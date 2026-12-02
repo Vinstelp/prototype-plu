@@ -207,6 +207,46 @@ function shorten(poly, k) {
   try { return turf.intersect(turf.featureCollection([poly, cut])) || poly; } catch { return poly; }
 }
 
+// ---------- Maisons individuelles (individuel groupé) ----------
+// Maisons de 10 × 8 m espacées de jardins, une par tranche de 450 m² de terrain au plus.
+export function maisons(parcel, zone, rules, ter, voies = []) {
+  if (!zone) return null;
+  const F = localFrame(parcel);
+  const zoneXY = mapCoords(zone.geometry, c => F.toXY(c));
+  const W = 10, P = 8, gx = 7, gy = 9;
+  let cap = Math.max(1, Math.floor(turf.area(parcel) / 450));
+  if (rules.ces > 0) cap = Math.min(cap, Math.floor(turf.area(parcel) * rules.ces / 100 / (W * P)));
+  if (cap < 1) return null;
+  let best = null;
+  for (let deg = 0; deg < 180; deg += 10) {
+    const a = deg * Math.PI / 180;
+    const zr = turf.feature(mapCoords(zoneXY, c => rot(c, -a)));
+    const [x0, y0, x1, y1] = turf.bbox(zr);
+    for (const fx of [0, 0.5]) for (const fy of [0, 0.5]) {
+      const h = [];
+      for (let y = y0 + fy * (P + gy); y + P <= y1 && h.length < cap; y += P + gy)
+        for (let x = x0 + fx * (W + gx); x + W <= x1 && h.length < cap; x += W + gx) {
+          const r = turf.polygon([[[x, y], [x + W, y], [x + W, y + P], [x, y + P], [x, y]]]);
+          let i = null; try { i = turf.intersect(turf.featureCollection([zr, r])); } catch {}
+          if (i && turf.area(i) >= 0.985 * turf.area(r)) h.push(r);
+        }
+      if (!best || h.length > best.h.length) best = { h, deg };
+    }
+  }
+  if (!best?.h.length) return null;
+  const a = best.deg * Math.PI / 180;
+  const blocs = best.h.map(p => toLLfeat(p, F, a));
+  const niveaux = Math.max(1, Math.min(2, Math.floor((rules.hauteur - 0.5) / 3)));
+  const { etages, sdpBrute, niveauxMax } = gabaritEtages(blocs, niveaux, rules, voies);
+  const axeAz = (90 - best.deg + 360) % 180;
+  const ang = ter ? Math.abs(((axeAz - ter.sensEau) % 180 + 180) % 180) : null;
+  return {
+    orientation: best.deg, axeAz, blocs, etages, emprise: blocs.reduce((t, b) => t + turf.area(b), 0), niveaux: niveauxMax, hauteur: niveauxMax * 3 + 0.5, gap: gx,
+    gradins: false, sdp: sdpBrute * 0.9, terrassement: 0, barrageEau: ang == null ? null : Math.min(ang, 180 - ang), nbBlocs: blocs.length,
+    label: 'Maisons individuelles', cle: 'maisons',
+  };
+}
+
 // Choix : meilleure surface, moins de terrassement, laisse passer l'eau
 export function pickScenarios(list, ter) {
   if (!list.length) return [];
