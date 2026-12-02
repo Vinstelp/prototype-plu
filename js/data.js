@@ -119,12 +119,12 @@ export async function neighbours(parcel) {
 export const ccConstructible = q => !/non ouvert|inconstructible|non constructible/i.test(q.libelong || '') && ['01', '02'].includes(q.typesect);
 export async function gpuAll(parcel, pt) {
   const g = parcel.geometry;
-  const [doc, zone, psurf, plin, ppct, info, supS, supL, supP, scc] = await Promise.allSettled([
+  const [doc, zone, psurf, plin, ppct, info, supS, supL, supP, scc, zoneP] = await Promise.allSettled([
     apicarto('gpu/document', pt), apicarto('gpu/zone-urba', pt),
     apicarto('gpu/prescription-surf', g), apicarto('gpu/prescription-lin', g), apicarto('gpu/prescription-pct', g),
     apicarto('gpu/info-surf', g),
     apicarto('gpu/assiette-sup-s', g), apicarto('gpu/assiette-sup-l', g), apicarto('gpu/assiette-sup-p', g),
-    apicarto('gpu/secteur-cc', g),
+    apicarto('gpu/secteur-cc', g), apicarto('gpu/zone-urba', g),
   ]);
   const feats = r => r.status === 'fulfilled' ? (r.value.features || []) : [];
   const docs = feats(doc).map(f => f.properties);
@@ -150,14 +150,37 @@ export async function gpuAll(parcel, pt) {
   const secteurs = feats(scc);
   const secteurPt = secteurs.find(f => { try { return turf.booleanPointInPolygon(pt, f); } catch { return false; } }) || secteurs.find(f => ccConstructible(f.properties)) || secteurs[0] || null;
   for (const f of [...feats(supS), ...feats(supL), ...feats(supP)]) f.properties.nomsuplitt = fixEnc(f.properties.nomsuplitt);
+  // Une parcelle peut être à cheval sur plusieurs zones : on mesure la part de chacune sur tout le terrain,
+  // au lieu de lire la zone en un seul point
+  const zonesParcelle = repartitionZones(parcel, feats(zoneP));
+  let zonePrincipale = feats(zone)[0] || null;
+  if (zonesParcelle.length > 1) {
+    const sig = zonesParcelle.filter(z => z.part >= 0.1 || z.aire >= 300);
+    const best = [...sig].sort((a, b) => RANG_ZONE(a.typezone) - RANG_ZONE(b.typezone) || b.aire - a.aire)[0];
+    if (best) zonePrincipale = { ...best.features[0], properties: { ...best.features[0].properties, partParcelle: best.part, aireParcelle: best.aire } };
+  }
   return {
-    docs, details, rnu, littoral, cc, secteurs, docCommune,
-    zone: feats(zone)[0] || (cc && secteurPt ? { ...secteurPt, properties: { ...secteurPt.properties, typezone: ccConstructible(secteurPt.properties) ? 'U' : 'N', cc: true } } : null),
+    docs, details, rnu, littoral, cc, secteurs, docCommune, zonesParcelle,
+    zone: zonePrincipale || (cc && secteurPt ? { ...secteurPt, properties: { ...secteurPt.properties, typezone: ccConstructible(secteurPt.properties) ? 'U' : 'N', cc: true } } : null),
     prescriptions: [...feats(psurf), ...feats(plin), ...feats(ppct)],
     infos: feats(info),
     sup: [...feats(supS), ...feats(supL), ...feats(supP)],
     errors: [doc, zone].filter(r => r.status === 'rejected').map(r => r.reason.message),
   };
+}
+
+// Ordre de constructibilité : zone urbaine, à urbaniser ouverte, à urbaniser fermée, naturelle ou agricole
+const RANG_ZONE = t => ({ U: 0, AUc: 1, AUs: 2, N: 3, A: 3 })[t] ?? 4;
+export function repartitionZones(parcel, zones) {
+  const tot = turf.area(parcel), par = {};
+  for (const f of zones) {
+    let a = 0; try { const i = turf.intersect(turf.featureCollection([parcel, f])); a = i ? turf.area(i) : 0; } catch {}
+    if (a < 1) continue;
+    const k = f.properties.libelle || '?';
+    (par[k] ||= { libelle: k, typezone: f.properties.typezone, libelong: f.properties.libelong, aire: 0, features: [] });
+    par[k].aire += a; par[k].features.push(f);
+  }
+  return Object.values(par).map(z => ({ ...z, part: z.aire / tot })).filter(z => z.aire >= 20 && z.part >= 0.01).sort((a, b) => b.aire - a.aire);
 }
 
 const sansAncre = u => u && u.replace(/(#|%23).*$/i, '');

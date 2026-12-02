@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796228784';
-import * as Geo from './geo.js?v=1796228784';
-import * as R from './rules.js?v=1796228784';
-import * as A from './analysis.js?v=1796228784';
-import * as RL from './relecture.js?v=1796228784';
-import { reportHTML, tableauBilans } from './report.js?v=1796228784';
-import * as PA from './parti.js?v=1796228784';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796228784';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796228784';
+import * as D from './data.js?v=1796235038';
+import * as Geo from './geo.js?v=1796235038';
+import * as R from './rules.js?v=1796235038';
+import * as A from './analysis.js?v=1796235038';
+import * as RL from './relecture.js?v=1796235038';
+import { reportHTML, tableauBilans } from './report.js?v=1796235038';
+import * as PA from './parti.js?v=1796235038';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796235038';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796235038';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -269,6 +269,7 @@ async function run(parcel, label, membres, opts = {}) {
   drawFlow();
   if (S.gpu.rnu || S.gpu.cc) { S.rules = R.rnuRules(S.existant, S.gpu.cc, S.densite, S.parcelArea); S.rulesState = S.gpu.cc ? 'cc' : 'rnu'; }
   recompute();
+  RL.lireOAP(S).then(o => { if (id === runId && o) { S.oap = o; recompute(); } }, e => console.warn('OAP', e));
   status('Données collectées. Lecture du règlement…', 45);
   await readReglement(false);
 }
@@ -321,6 +322,12 @@ function exclusions() {
     const zc = S.gpu.secteurs.filter(f => D.ccConstructible(f.properties));
     try { let u = zc[0]; for (const f of zc.slice(1)) u = turf.union(turf.featureCollection([u, f])) || u; const d = u ? turf.difference(turf.featureCollection([turf.feature(S.parcel.geometry), u])) : S.parcel; if (d) ex.push(d); } catch {}
   }
+  // Parcelle à cheval sur plusieurs zones : on ne bâtit que dans la zone étudiée
+  const zp = S.gpu.zonesParcelle || [];
+  if (zp.length > 1 && S.zone) {
+    const z = zp.find(x => x.libelle === S.zone.properties.libelle);
+    if (z) { try { let u = z.features[0]; for (const f of z.features.slice(1)) u = turf.union(turf.featureCollection([u, f])) || u; const d = turf.difference(turf.featureCollection([turf.feature(S.parcel.geometry), u])); if (d && turf.area(d) > 20) ex.push({ ...d, properties: { ...(d.properties || {}), horsZone: true } }); } catch {} }
+  }
   for (const e of S.eau) if (e.dist <= (S.rules.reculCoursEau || 0) + 5) { try { ex.push(turf.buffer(e.f, S.rules.reculCoursEau, { units: 'meters' })); } catch {} }
   return ex;
 }
@@ -352,7 +359,7 @@ function recompute() {
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
+  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   const parDefaut = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2;
   // un bilan par scénario : individuel groupé en maisons, le reste en collectif
@@ -378,7 +385,10 @@ async function readReglement(force) {
     if (!S.pages || force) {
       S.rulesState = 'pdf'; render();
       // Un PDF qui ne répond pas ne doit pas bloquer la suite (recherches ciblées, relecture)
-      S.pages = await R.pdfPages(url, (i, n) => { if (id === runId) status(`Lecture du règlement : page ${i} sur ${n}…`, 45 + 30 * i / n); }, 90000);
+      const prog = (i, n) => { if (id === runId) status(`Lecture du règlement : page ${i} sur ${n}…`, 45 + 30 * i / n); };
+      // une coupure réseau passagère ne doit pas faire abandonner le règlement : un second essai
+      try { S.pages = await R.pdfPages(url, prog, 90000); }
+      catch (e) { if (!/network|fetch|réseau|Failed/i.test(e.message)) throw e; await new Promise(r => setTimeout(r, 2000)); S.pages = await R.pdfPages(url, prog, 90000); }
     }
     if (id !== runId) return;
     S.zp = R.zonePages(S.pages, S.zone.properties.libelle);
@@ -520,7 +530,7 @@ function vSynthese() {
     ${(() => {
       const nomZ = `${/^zone/i.test(z?.libelle || '') ? '' : 'Zone '}${z?.libelle || ''}`;
       const psmv = S.constats.some(c => c.psmv), occ = S.constats.some(c => c.occupe), defRegles = S.constats.some(c => c.fiabilite && c.gravite !== 'info');
-      if (S.bloque) return `<div class="huge">${esc(nomZ)} : non constructible</div><div class="hint" style="margin-top:2px">${z.cc ? 'Secteur non constructible de la carte communale' : `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'}`} : construction neuve en principe interdite.${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}</div>`;
+      if (S.bloque) return `<div class="huge">${esc(nomZ)} : ${z.typezone === 'AUs' ? 'urbanisable plus tard' : 'non constructible'}</div><div class="hint" style="margin-top:2px">${z.cc ? 'Secteur non constructible de la carte communale' : `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'}`} : construction neuve en principe interdite${z.typezone === 'AUs' ? " tant que le PLU n'a pas ouvert la zone" : ''}.${z.partParcelle && z.partParcelle < 0.98 ? ` Cette zone couvre ${fmt(100 * z.partParcelle)} % du terrain (${fmt(z.aireParcelle)} m²).` : ''}${S.oap?.logements ? ` L'OAP prévoit ${S.oap.logements} logements${S.oap.densite ? ` (${fmt(S.oap.densite, 1)} logements/ha)` : ''}.` : ''}${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}</div>`;
       const bloq = S.constats.find(c => c.gravite === 'bloquant');
       if (bloq) return `<div class="huge">Bloqué : ${esc(bloq.titre.toLowerCase())}</div><div class="hint" style="margin-top:2px">${s ? `Calcul théorique si ce point était levé : ${fmt(s.sdp)} m².` : ''}</div>`;
       if (psmv && S.existant?.sdp) return `<div class="huge">Réhabilitation : ≈ ${fmt(S.existant.sdp)} m²</div><div class="hint" style="margin-top:2px">Immeuble existant en secteur sauvegardé : on part de l'existant (restauration, surélévation si le PSMV l'autorise).${s ? ` Le neuf (${fmt(s.sdp)} m²) n'est qu'un calcul théorique.` : ''}</div>`;

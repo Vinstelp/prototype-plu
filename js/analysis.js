@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796228784';
+import { askClaude } from './rules.js?v=1796235038';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -23,6 +23,14 @@ export function analyse(ctx) {
     add('Règlement', 'majeur', `${dc.type || 'PLU'} en vigueur, mais la parcelle est hors de son zonage publié`,
       `La commune a un ${dc.type || 'document'} en vigueur sur le Géoportail (${dc.nom}${dc.publication ? `, publié le ${dc.publication}` : ''}), mais aucune de ses zones ne couvre ce terrain. ${(gpu.infos || []).some(i => /PSMV|plan de sauvegarde/i.test(i.properties.libelle || '')) ? "Le PLU signale ici un plan de sauvegarde et de mise en valeur (PSMV) : dans son périmètre, c'est lui qui remplace le PLU." : spr ? "Le terrain est dans un site patrimonial remarquable : il relève sans doute du plan de sauvegarde (PSMV) ou du plan de valorisation (PVAP), qui remplace le PLU dans ce périmètre." : "Le terrain est peut-être dans un secteur couvert par un autre document (plan de sauvegarde, ZAC) ou le zonage est incomplet."}`,
       "Géoportail de l'Urbanisme, document de la commune", spr ? "Demander le règlement du PSMV ou du PVAP en mairie ou à l'Architecte des Bâtiments de France." : "Demander en mairie quel règlement s'applique à cette parcelle.");
+  }
+  // Terrain à cheval sur plusieurs zones : on dit la part de chacune et laquelle est étudiée
+  const zp = gpu.zonesParcelle || [];
+  if (zp.length > 1) {
+    const ty = t => ({ U: 'urbaine', AUc: 'à urbaniser ouverte', AUs: 'à urbaniser fermée', A: 'agricole', N: 'naturelle' })[t] || t;
+    add('Règlement', zp.some(x => ['A', 'N', 'AUs'].includes(x.typezone) && x.part >= 0.1) ? 'majeur' : 'info', `Terrain à cheval sur ${zp.length} zones`,
+      `${zp.map(x => `${x.libelle} (${ty(x.typezone)}) : ${fmt(x.aire)} m², ${fmt(100 * x.part)} %`).join(' ; ')}. L'étude porte sur la zone ${z.libelle}${z.aireParcelle ? `, soit ${fmt(z.aireParcelle)} m²` : ''} ; le reste du terrain est exclu du calcul.`,
+      "Géoportail de l'Urbanisme, zonage croisé avec le cadastre", 'Faire confirmer la limite de zone sur le plan de zonage opposable : le découpage numérisé peut différer de quelques mètres.');
   }
   if (!gpu.docs.length && !dc) add('Règlement', gpu.rnu ? 'info' : 'majeur', gpu.rnu ? 'Commune au RNU' : "Pas de document d'urbanisme publié",
     gpu.rnu ? "Pas de PLU : ce sont les règles nationales qui s'appliquent, avec une constructibilité limitée aux parties déjà urbanisées." : "Aucun PLU trouvé sur le Géoportail de l'Urbanisme : il faut le demander en mairie avant de conclure.",
@@ -80,7 +88,7 @@ export function analyse(ctx) {
     else if (/activit|industri|artisan|commerc|économique|portuaire|aéroportuaire|militaire|ferroviaire/i.test(long) && !/habitat|logement|mixte|résidenti/i.test(long)) add('Règlement', 'majeur', 'Zone à vocation d\'activités', `Libellé : « ${long} ». Le logement y est souvent interdit ou limité au gardiennage.`, `PLU, zone ${z.libelle}`, 'Vérifier les destinations autorisées dans le règlement (article 1 ou 2).');
     else if (/[ée]quipement|loisir|sport|camping|tourisme/i.test(long) && !/habitat|logement|mixte/i.test(long)) add('Règlement', 'majeur', 'Zone réservée aux équipements ou aux loisirs', `Libellé : « ${long} ». Les logements ordinaires n'y sont en principe pas prévus.`, `PLU, zone ${z.libelle}`, 'Vérifier les destinations autorisées dans le règlement.');
   }
-  if (z.typezone === 'AUs' && !z.cc) add('Règlement', 'bloquant', 'Zone à urbaniser stricte', "Elle ne s'ouvre qu'après une modification ou une révision du PLU.", `PLU, zone ${z.libelle}`, "Se renseigner sur le calendrier d'ouverture à l'urbanisation auprès de la collectivité.");
+  if (z.typezone === 'AUs' && !z.cc) add('Règlement', 'bloquant', `Zone à urbaniser fermée (${z.libelle}) : constructible plus tard`, `${long ? `Libellé : « ${long} ». ` : ''}La vocation est fixée (souvent de l'habitat), mais la zone ne s'ouvre qu'après une modification ou une révision du PLU. Aucun permis n'est possible d'ici là. La capacité affichée est celle de la zone une fois ouverte.`, `PLU, zone ${z.libelle}`, "Demander à la commune le calendrier d'ouverture (délibérations, PADD) et lire l'OAP du secteur : c'est elle qui fixe le programme attendu.");
   if (z.typezone === 'AUc') add('Règlement', 'mineur', 'Zone à urbaniser ouverte', "Constructible, souvent sous condition d'une opération d'ensemble et du respect de l'OAP.", `PLU, zone ${z.libelle}`, "Lire l'OAP du secteur avant de dessiner le plan masse.");
   const nbDef = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(rules[k + 'Source'] || '') && !/^Lu sur le web/.test(rules[k + 'Source'] || '')).length;
   const nbWeb = ['hauteur', 'ces', 'reculVoie', 'reculLimites', 'stationnement', 'logementSocial'].filter(k => /^Lu sur le web/.test(rules[k + 'Source'] || '')).length;
@@ -114,7 +122,11 @@ export function analyse(ctx) {
     add('Règlement', 'majeur', `Secteur de mixité sociale${pc ? ` : ${pc} % de logements sociaux` : ''}`, `Le plan impose une part de logements sociaux dans les programmes${pc ? ` (${pc} %, souvent au-delà d'un seuil de logements ou de surface)` : ' (taux à lire dans le règlement)'}. Ces logements se vendent à un bailleur à prix encadré : le bilan baisse.`, 'PLU, prescription de mixité sociale', rules.logementSocial ? `Le bilan en tient compte (${rules.logementSocial} % vendus à un bailleur).` : "Saisir le taux dans l'onglet Règles pour qu'il entre dans le bilan.");
   }
   const oap = gpu.prescriptions.filter(p => /OAP|orientation/i.test(`${p.properties.libelle} ${p.properties.txt}`));
-  if (oap.length) add('Règlement', 'mineur', "Périmètre d'OAP", "Le projet doit être compatible avec les orientations d'aménagement du secteur (accès, densité, espaces verts).", 'PLU, OAP', "Lire l'OAP : elle impose souvent l'implantation ou les accès.");
+  const O = ctx.oap;
+  if (O?.trouve && (O.logements || O.densite)) add('Règlement', 'majeur', `${O.nom || 'OAP'} : ${O.logements ? `${O.logements} logements attendus` : `densité de ${fmt(O.densite, 1)} logements/ha`}`,
+    `L'orientation d'aménagement fixe le programme${O.logements ? ` : ${O.logements} logements` : ''}${O.densite ? `, ${fmt(O.densite, 1)} logements/ha` : ''}${O.surfaceTexte ? `, surface citée ${O.surfaceTexte}` : ''}. Son périmètre fait ${fmt(O.aireTotale)} m², dont ${fmt(O.aireSurTerrain)} m² sur ce terrain (${fmt(100 * O.partDeLOAP)} % de l'OAP, ${fmt(100 * O.partDuTerrain)} % du terrain). Extrait p. ${O.page} : « ${O.extrait.trim().slice(0, 260)}… »`,
+    `PLU, pièce OAP p. ${O.page} + périmètre du Géoportail`, "Le projet doit être compatible avec ce programme : il prime sur le remplissage géométrique. Vérifier dans l'OAP les accès, les franges et la gestion de l'eau imposés.");
+  else if (oap.length) add('Règlement', 'mineur', O?.nom ? `Périmètre d'OAP (${O.nom}${O.aireSurTerrain ? `, ${fmt(100 * O.partDuTerrain)} % du terrain` : ''})` : "Périmètre d'OAP", "Le projet doit être compatible avec les orientations d'aménagement du secteur (accès, densité, espaces verts).", 'PLU, OAP', "Lire l'OAP : elle impose souvent l'implantation ou les accès.");
 
   // Prescriptions graphiques : tout ce que le plan place sur la parcelle
   const libP = p => `${p.properties.libelle || ''} ${p.properties.txt || ''}`;

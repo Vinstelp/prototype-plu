@@ -1,6 +1,6 @@
 // Agent relecteur : croise les résultats pour repérer les incohérences.
 // Sans clé : contrôles codés en dur + recherche dans les annexes PDF. Avec clé : Claude relit tout le dossier.
-import { askClaude, pdfPages } from './rules.js?v=1796228784';
+import { askClaude, pdfPages } from './rules.js?v=1796235038';
 
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
 const defaut = src => !src || /défaut/i.test(src);
@@ -110,4 +110,43 @@ export async function relecteurIA(apiKey, dossier, ctrl, annexes) {
   const system = "Tu es le relecteur d'une étude de faisabilité immobilière produite automatiquement. Ton seul rôle : trouver ce qui cloche avant qu'un promoteur s'appuie dessus. Croise les éléments du dossier entre eux (résultat du calcul contre bâti existant, règles lues contre leurs citations, prescriptions contre leur libellé, bilan contre valeur de l'existant, permis passés contre scénario, extraits d'annexes contre conclusions). Tu reçois aussi les contrôles automatiques déjà faits : confirme-les, nuance-les ou ajoute ce qu'ils ont raté, sans les répéter mot pour mot. Chaque doute cite sa source exacte (règle et page, donnée, annexe et page). N'invente rien : si un point ne peut pas être tranché avec le dossier, dis ce qu'il faut demander et à qui (mairie, ABF, géomètre). Français simple, phrases courtes. resume : 2 ou 3 phrases sur la fiabilité globale de l'étude.";
   const user = JSON.stringify({ dossier, controles_automatiques: ctrl, annexes: annexes.filter(a => a.lu && a.extraits?.length).map(a => ({ document: a.doc, extraits: a.extraits })) }).slice(0, 300000);
   return askClaude(apiKey, { system, user, schema: SCHEMA, effort: 'high' });
+}
+
+// ---------- 3. Orientation d'aménagement (OAP) qui couvre le terrain ----------
+// Le périmètre vient du Géoportail (prescription 18) ; le contenu se lit dans le PDF des OAP :
+// nombre de logements, densité, surface. Ces chiffres fixent le programme attendu.
+export async function lireOAP(S) {
+  const pres = (S.gpu?.prescriptions || []).filter(p => p.geometry && /Polygon/.test(p.geometry.type) && (p.properties.typepsc === '18' || /orientation d.am[ée]nagement|\bOAP\b/i.test(`${p.properties.libelle} ${p.properties.txt}`)));
+  if (!pres.length) return null;
+  // l'OAP qui recouvre le plus le terrain
+  const cand = pres.map(p => { let a = 0; try { const i = turf.intersect(turf.featureCollection([S.parcel, p])); a = i ? turf.area(i) : 0; } catch {} return { p, a, tot: turf.area(p) }; }).sort((x, y) => y.a - x.a)[0];
+  if (!cand || cand.a < 20) return null;
+  const q = cand.p.properties, nom = (q.txt || q.libelle || '').trim();
+  const out = { nom, aireTotale: cand.tot, aireSurTerrain: cand.a, partDeLOAP: cand.a / cand.tot, partDuTerrain: cand.a / S.parcelArea };
+  const wm = S.gpu?.details?.writingMaterials || {};
+  const part = q.partition || S.zone?.properties?.partition, id = q.gpu_doc_id || S.zone?.properties?.gpu_doc_id;
+  const f = Object.keys(wm).find(n => /oap|orientation/i.test(n) && /\.pdf$/i.test(n));
+  if (!f) return { ...out, lu: false, raison: 'PDF des OAP absent du Géoportail' };
+  out.url = part && id ? `https://data.geopf.fr/annexes/gpu/documents/${encodeURIComponent(part)}/${encodeURIComponent(id)}/${encodeURIComponent(f)}` : wm[f];
+  let pages;
+  try { pages = await pdfPages(out.url, null, 60000); } catch (e) { return { ...out, lu: false, raison: e.message }; }
+  // pages qui parlent de cette OAP : « OAP5 », « OAP n° 5 », « OAP 5 »…
+  const num = /(\d+)\s*$/.exec(nom)?.[1];
+  const re = num ? new RegExp(`\\b(?:OAP|orientation[^.]{0,40}?)\\s*(?:n\\s*[°o]\\.?|num[ée]ro)?\\s*0*${num}\\b`, 'i') : nom.length > 3 ? new RegExp(nom.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
+  if (!re) return { ...out, lu: true, pages: pages.length };
+  const hits = pages.map((t, k) => ({ k, t: t.replace(/\s+/g, ' '), n: (t.replace(/\s+/g, ' ').match(new RegExp(re.source, 'gi')) || []).length })).filter(x => x.n).sort((a, b) => b.n - a.n || a.k - b.k);
+  if (!hits.length) return { ...out, lu: true, pages: pages.length, trouve: false };
+  // on lit la page la plus citée et ses deux suivantes (le programme est souvent sur la page d'après)
+  const k0 = hits[0].k, txt = [k0, k0 + 1, k0 + 2].filter(k => k < pages.length).map(k => pages[k].replace(/\s+/g, ' ')).join(' ');
+  const nombre = x => parseFloat(String(x).replace(/\s/g, '').replace(',', '.'));
+  const mLog = /(\d{1,4})\s*(?:nouveaux\s+)?(?:logements|habitations|maisons|lots)\b(?!\s*(?:\/|par|à l.)\s*(?:ha|hectare))/i.exec(txt);
+  const mDens = /(\d{1,3}(?:[.,]\d)?)\s*(?:logements|lgts?|log\.?|logts)\s*(?:\/|par|à l.)\s*(?:ha|hectare)/i.exec(txt);
+  const mSurf = /(\d{1,3}(?:[\s.]\d{3})+|\d{3,6})\s*m[²2]/i.exec(txt) || /(\d+(?:[.,]\d+)?)\s*(?:ha|hectares?)\b/i.exec(txt);
+  const ctx = m => m ? txt.slice(Math.max(0, m.index - 140), m.index + 180) : null;
+  return {
+    ...out, lu: true, pages: pages.length, trouve: true, page: k0 + 1,
+    logements: mLog ? +mLog[1] : null, densite: mDens ? nombre(mDens[1]) : null,
+    surfaceTexte: mSurf ? mSurf[0] : null,
+    extrait: ctx(mLog) || ctx(mDens) || txt.slice(0, 320),
+  };
 }
