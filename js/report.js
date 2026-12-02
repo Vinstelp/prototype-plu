@@ -1,10 +1,10 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796235915';
-import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796235915';
-import { lectureBilans } from './analysis.js?v=1796235915';
-import { axeTexte } from './parti.js?v=1796235915';
+import { SOURCES, refTexte } from './data.js?v=1796236066';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796236066';
+import { lectureBilans } from './analysis.js?v=1796236066';
+import { axeTexte } from './parti.js?v=1796236066';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
