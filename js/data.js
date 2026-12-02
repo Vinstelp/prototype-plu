@@ -27,6 +27,10 @@ export async function geocode(q, limit = 5) {
   catch { return (await getJSON(`https://api-adresse.data.gouv.fr/search/?q=${e}&limit=${limit}`)).features; }
 }
 
+export async function reverse(lon, lat) {
+  try { return (await getJSON(`https://data.geopf.fr/geocodage/reverse?lon=${lon}&lat=${lat}&index=address&limit=1`)).features?.[0]?.properties?.label || null; } catch { return null; }
+}
+
 export async function parcelAt(lon, lat) {
   const fc = await apicarto('cadastre/parcelle', { type: 'Point', coordinates: [lon, lat] });
   return fc.features?.[0] || null;
