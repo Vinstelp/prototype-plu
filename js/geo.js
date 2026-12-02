@@ -274,3 +274,41 @@ export function distanceTo(parcel, line) {
     return Math.round(best);
   } catch { return null; }
 }
+
+// ---------- Ruissellement calculé sur le relief (D8) ----------
+// Chaque maille envoie son eau vers la voisine la plus basse ; on cumule les surfaces drainées.
+// Axes de ruissellement = mailles qui drainent beaucoup ; cuvettes = mailles sans voisine plus basse.
+export function ruissellement(g, parcel) {
+  if (!g?.z?.length) return null;
+  const { n, pts, z, pas } = g;
+  const ok = k => z[k] > -1000;
+  const down = new Array(n * n).fill(-1), cuv = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i; if (!ok(k)) continue;
+    let best = -1, pente = 0;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      if (!di && !dj) continue; const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue;
+      const kk = jj * n + ii; if (!ok(kk)) continue;
+      const p = (z[k] - z[kk]) / Math.hypot(di, dj);
+      if (p > pente) { pente = p; best = kk; }
+    }
+    down[k] = best;
+    if (best < 0 && i > 0 && j > 0 && i < n - 1 && j < n - 1) cuv.push(k);
+  }
+  // cumul : on traite les mailles de la plus haute à la plus basse
+  const acc = new Array(n * n).fill(1);
+  [...Array(n * n).keys()].filter(ok).sort((a, b) => z[b] - z[a]).forEach(k => { if (down[k] >= 0) acc[down[k]] += acc[k]; });
+  const seuil = Math.max(12, Math.round(n * n * 0.03));
+  const axes = [];
+  for (let k = 0; k < n * n; k++) if (acc[k] >= seuil && down[k] >= 0) axes.push(turf.lineString([pts[k], pts[down[k]]], { acc: acc[k], ha: Math.round(acc[k] * pas * pas / 1000) / 10 }));
+  const near = f => { try { return turf.booleanIntersects(f, parcel) ? 0 : turf.pointToLineDistance(turf.centroid(parcel), f, { units: 'meters' }) - Math.sqrt(turf.area(parcel)) / 2; } catch { return 1e9; } };
+  const proches = axes.map(f => ({ f, d: Math.max(0, near(f)) })).filter(x => x.d <= 40).sort((a, b) => b.f.properties.acc - a.f.properties.acc);
+  const cuvettes = cuv.map(k => turf.point(pts[k], { z: z[k] }));
+  const cuvProche = cuvettes.filter(c => turf.booleanPointInPolygon(c, turf.buffer(parcel, 30, { units: 'meters' })));
+  return {
+    axes, cuvettes, pas,
+    traverse: proches.some(x => x.d === 0),
+    axeProche: proches[0] ? { distance: Math.round(proches[0].d), bassin_ha: proches[0].f.properties.ha } : null,
+    cuvetteProche: cuvProche.length > 0,
+  };
+}

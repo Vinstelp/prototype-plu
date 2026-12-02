@@ -1,9 +1,9 @@
 // Parti d'aménagement : à partir des contraintes croisées (eau, pente, soleil, rue, voisins, patrimoine),
 // on déduit comment implanter et orienter les logements, et pourquoi. Version par règles (sans clé),
 // puis version Claude (avec clé) qui reprend le même format.
-import { localFrame, azText } from './geo.js?v=1796198368';
-import { askClaude } from './rules.js?v=1796198368';
-import { permisRecent } from './planche.js?v=1796198368';
+import { localFrame, azText } from './geo.js?v=1796198927';
+import { askClaude } from './rules.js?v=1796198927';
+import { permisRecent, eauCatnat } from './planche.js?v=1796198927';
 
 const cote = az => azText(az).replace(/^l'|^le /, '');
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -91,8 +91,9 @@ export function partiLocal(S) {
   if (S.eau?.[0]?.dist <= 100) obs(`${S.eau[0].nom || 'Un cours d\'eau'} passe à ${S.eau[0].dist} m.`, 'Sol potentiellement humide, risque de remontée : éviter les sous-sols, garder le bas du terrain en pleine terre.', 'BD TOPO, hydrographie');
 
   if (pa) obs(`Un permis de construire a été accordé (n° ${pa.numero}, ${pa.date}) : ${pa.logements || 1} logement(s), ${fmt(pa.surfHab)} m² créés${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain déclaré` : ''}.`, "C'est la référence la plus sûre : la mairie a déjà accepté ce projet. Tout autre projet devra faire au moins aussi bien sur l'insertion et l'accès.", 'Sitadel (SDES)');
-  const risqueEau = (S.risques?.commune || []).filter(x => /inondation|coulée|ruissel/i.test(x));
-  if (risqueEau.length) obs(`La commune est exposée : ${risqueEau.slice(0, 2).join(', ').toLowerCase()}.`, "Le ruissellement est à localiser sur le terrain (étude communale, zonage pluvial) : il peut fixer où l'on ne construit pas.", 'Géorisques, GASPAR');
+  const risqueEau = eauCatnat(S);
+  if (risqueEau.length) obs(`${risqueEau.length} arrêté(s) de catastrophe naturelle « ${risqueEau[0].risque.toLowerCase()} » sur la commune (dernier événement : ${risqueEau[0].debut})${S.etudes?.length ? `, et une étude publique : « ${S.etudes[0].titre} » (${S.etudes[0].annee})` : ''}.`, "Le ruissellement est à localiser sur le terrain (étude communale, zonage pluvial) : il peut fixer où l'on ne construit pas.", 'Géorisques, GASPAR');
+  if (S.ruiss?.axeProche) obs(S.ruiss.traverse ? `Le relief fait converger l'eau sur le terrain (axe drainant environ ${String(S.ruiss.axeProche.bassin_ha).replace('.', ',')} ha).` : `Un axe d'écoulement passe à ${S.ruiss.axeProche.distance} m du terrain.`, S.ruiss.traverse ? "Ce couloir doit rester libre : on construit de part et d'autre, pas dessus." : "Le côté exposé doit être protégé (seuils surélevés, noue).", 'RGE ALTI (IGN), calcul des écoulements');
   if (S.gpu?.cc || S.gpu?.rnu) obs(S.gpu.cc ? `Carte communale : le terrain est en secteur ${S.zone?.properties?.libelle || '?'}${S.zone?.properties?.typesect === '01' ? ' (constructible)' : ''}.` : 'Commune au RNU.', `Pas de règlement local : hauteur à justifier par les voisins (R111-28, ${fmt(r.hauteur, 1)} m retenus), ${fmt(r.reculLimites, 1)} m des limites sauf sur limite (R111-17).`, S.gpu.cc ? "Géoportail de l'Urbanisme et RNU" : 'RNU');
 
   // 2. Décisions
@@ -119,6 +120,7 @@ export function partiLocal(S) {
     add('Accès', `Entrée et accès voitures depuis la rue côté ${cote(acc.dir)}${ter?.pente >= 3 && acc !== L.rue ? ' (côté haut du terrain)' : ''}.`, ter?.pente >= 3 && acc !== L.rue ? 'Parce qu\'une rampe qui descend depuis le haut évite que l\'eau de la rue s\'engouffre dans le bâtiment, et que le terrain du bas reste libre pour les jardins.' : 'Parce que c\'est le plus long côté sur rue : un seul accès, le reste de la façade reste disponible.', 'Cadastre et BD TOPO');
   }
   if (ter?.pente >= 2) add('Jardins et eau', `Placer les jardins et la pleine terre (${r.pleineTerre || 0} % minimum) en bas du terrain, côté ${ter.sensEauTexte.replace(/^l'|^le /, '')}.`, 'Parce que c\'est là que l\'eau arrive : un sol perméable l\'absorbe au lieu de la renvoyer sur la voirie ou chez le voisin.', 'RGE ALTI et règlement');
+  if (risqueEau.length || S.ruiss?.traverse) add('Eau', `Rez-de-chaussée surélevé de 30 à 50 cm au-dessus du terrain, sans sous-sol ni garage enterré${S.ruiss?.traverse ? ", et le couloir d'écoulement laissé en jardin" : ''}.`, `Parce que ${risqueEau.length ? `la commune a déjà connu ${risqueEau.length} inondation(s) ou coulée(s) de boue reconnue(s) en catastrophe naturelle` : "le relief amène l'eau sur le terrain"} : les dégâts viennent surtout de l'eau et de la boue qui entrent par les seuils et les rampes.`, risqueEau.length ? 'Géorisques, arrêtés CatNat' : 'RGE ALTI (IGN)');
   if (ter?.pente >= 5) { add('Niveaux', 'Suivre la pente avec des demi-niveaux, sans sous-sol côté bas.', `Parce qu'avec ${fmt(ter.denivele, 1)} m de dénivelé, un plateau unique demanderait beaucoup de terrassement et un mur de soutènement.`, 'RGE ALTI'); eviter.push({ erreur: 'Un parking enterré sur toute l\'emprise', pourquoi: 'Il coupe l\'écoulement de l\'eau et coûte cher en soutènement sur un terrain en pente.' }); }
   if (L.mitoyens.length && r.reculLimites <= 0.5) add('Voisins', `S'adosser au pignon voisin côté ${cote(L.mitoyens[0].dir)}.`, 'Parce que le règlement autorise l\'implantation sur limite et que cela libère de l\'espace de l\'autre côté.', r.reculLimitesSource || 'Règlement');
   else if (r.reculLimites > 0) add('Voisins', `Garder ${fmt(r.reculLimites, 1)} m vers les voisins et tourner les pièces de vie vers ${L.rue ? 'la rue ou' : ''} le jardin.`, 'Parce que les vues directes sur les limites provoquent des recours de voisinage.', r.reculLimitesSource || 'Règlement');

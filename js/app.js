@@ -1,11 +1,11 @@
-import * as D from './data.js?v=1796198368';
-import * as Geo from './geo.js?v=1796198368';
-import * as R from './rules.js?v=1796198368';
-import * as A from './analysis.js?v=1796198368';
-import * as RL from './relecture.js?v=1796198368';
-import { reportHTML } from './report.js?v=1796198368';
-import * as PA from './parti.js?v=1796198368';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796198368';
+import * as D from './data.js?v=1796198927';
+import * as Geo from './geo.js?v=1796198927';
+import * as R from './rules.js?v=1796198927';
+import * as A from './analysis.js?v=1796198927';
+import * as RL from './relecture.js?v=1796198927';
+import { reportHTML } from './report.js?v=1796198927';
+import * as PA from './parti.js?v=1796198927';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796198927';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -170,9 +170,10 @@ async function run(parcel, label, membres) {
   status('Collecte des données : urbanisme, risques, relief, cours d\'eau, prix…', 15);
   render();
   (label ? Promise.resolve(label) : D.reverse(lon, lat)).then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
-  const [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr] = await Promise.allSettled([
+  const [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr, large, etu] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
     D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat), D.batiExistant(parcel), D.cimetieres(parcel), D.patrimoineProche(parcel),
+    D.reliefLarge(lon, lat), D.etudes(parcel.properties.nom_com),
   ]);
   if (id !== runId) return;
   const v = r => r.status === 'fulfilled' ? r.value : null;
@@ -181,6 +182,8 @@ async function run(parcel, label, membres) {
   S.errors = [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr].map((r, i) => r.status === 'rejected' ? `${['Urbanisme', 'Voisins', 'Risques', "Cours d'eau", 'Relief', 'Prix DVF', 'Bâti existant', 'Cimetières', 'Patrimoine voisin'][i]} : ${r.reason?.message}` : null).filter(Boolean);
   S.eau = (v(eau) || []).map(f => ({ f, nom: f.properties.cpx_toponyme_de_cours_d_eau || 'cours d\'eau sans nom', permanent: f.properties.persistance === 'Permanent', dist: Geo.distanceTo(parcel, f) })).filter(e => e.dist != null && e.dist <= 300);
   S.ter = Geo.terrain(v(grid), parcel);
+  try { S.ruiss = Geo.ruissellement(v(large), parcel); } catch (e) { S.ruiss = null; }
+  S.etudes = v(etu) || [];
   S.edges = Geo.classifyEdges(parcel, S.neigh);
   S.voies = Geo.voiesEnFace(parcel, S.edges, S.existant?.autour || []);
   S.idf = ['75', '77', '78', '91', '92', '93', '94', '95'].includes(parcel.properties.code_dep);
@@ -232,7 +235,7 @@ function recompute() {
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges });
+  S.constats = A.analyse({ zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, S.bilanP);
   S.synth = A.localSynthese(S.constats, S.picks[S.selIdx] || S.picks[0], S.bilan, S.existant);
@@ -329,6 +332,8 @@ function dossier() {
     cours_eau: S.eau.slice(0, 3).map(e => ({ nom: e.nom, distance_m: e.dist, permanent: e.permanent })),
     servitudes: [...new Set(S.gpu.sup.map(x => `${x.properties.suptype} ${x.properties.nomsuplitt || ''}`))],
     risques: S.risques,
+    ruissellement_relief: S.ruiss && { axe_traverse: S.ruiss.traverse, axe_proche: S.ruiss.axeProche, cuvette_proche: S.ruiss.cuvetteProche },
+    etudes_publiques: S.etudes,
     permis_deposes: S.permis?.ici?.map(x => ({ type: x.type, nature: x.nature, date: x.date, etat: x.etat, logements: x.logements, surface_m2: x.surfHab || x.surfLoc })),
     patrimoine_voisin: S.patrimoine?.map(x => ({ nom: x.nom, protection: x.libelle, distance_m: x.dist })),
     cimetiere_proche: S.cimetieres?.[0] && { distance_m: S.cimetieres[0].dist },

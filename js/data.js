@@ -17,6 +17,8 @@ export const SOURCES = {
   bdtopo: { nom: 'BD TOPO (IGN)', url: 'https://geoservices.ign.fr/bdtopo' },
   alti: { nom: 'RGE ALTI (IGN)', url: 'https://geoservices.ign.fr/rgealti' },
   dvf: { nom: 'DVF (Cerema, DGFiP)', url: 'https://apidf-preprod.cerema.fr/' },
+  catnat: { nom: 'Arrêtés de catastrophe naturelle (Géorisques, GASPAR)', url: 'https://www.georisques.gouv.fr/' },
+  hal: { nom: 'HAL, archive ouverte des études publiques', url: 'https://hal.science/' },
   sitadel: { nom: "Sitadel, autorisations d'urbanisme (SDES)", url: 'https://data.statistiques.developpement-durable.gouv.fr/' },
 };
 
@@ -123,14 +125,19 @@ export function reglementUrl(zone, details) {
 export async function risques(lon, lat, insee) {
   const ll = `${lon},${lat}`;
   const base = 'https://georisques.gouv.fr/api/v1';
-  const [gaspar, rga, sism, azi, cav, radon] = await Promise.allSettled([
+  const [gaspar, rga, sism, azi, cav, radon, rapport, catnat, tri, papi] = await Promise.allSettled([
     getJSON(`${base}/gaspar/risques?latlon=${ll}`),
     getJSON(`${base}/rga?latlon=${ll}`),
     getJSON(`${base}/zonage_sismique?latlon=${ll}`),
     getJSON(`${base}/gaspar/azi?latlon=${ll}&rayon=100`),
     getJSON(`${base}/cavites?latlon=${ll}&rayon=500`),
     getJSON(`${base}/radon?code_insee=${insee}`),
+    getJSON(`${base}/resultats_rapport_risque?latlon=${ll}`),
+    getJSON(`${base}/gaspar/catnat?code_insee=${insee}&page_size=100`),
+    getJSON(`${base}/gaspar/tri?code_insee=${insee}`),
+    getJSON(`${base}/gaspar/papi?code_insee=${insee}`),
   ]);
+  const rn = v => v?.risquesNaturels || {};
   const v = r => r.status === 'fulfilled' ? r.value : null;
   return {
     commune: (v(gaspar)?.data?.[0]?.risques_detail || []).map(x => x.libelle_risque_long),
@@ -139,6 +146,13 @@ export async function risques(lon, lat, insee) {
     azi: (v(azi)?.data || []).map(a => ({ nom: a.libelle_azi, risques: (a.liste_libelle_risque || []).map(x => x.libelle_risque_long) })),
     cavites: v(cav)?.data || [],
     radon: v(radon)?.data?.[0]?.classe_potentiel || null,
+    // rapport « mes risques » à l'adresse : inondation, remontée de nappe, mouvements de terrain…
+    adresse: Object.values(rn(v(rapport))).filter(x => x.present).map(x => ({ libelle: x.libelle, commune: x.libelleStatutCommune, adresse: x.libelleStatutAdresse })),
+    // arrêtés de catastrophe naturelle de la commune, du plus récent au plus ancien
+    catnat: (v(catnat)?.data || []).map(x => ({ risque: x.libelle_risque_jo, debut: x.date_debut_evt, arrete: x.date_publication_arrete, code: x.code_national_catnat }))
+      .sort((a, b) => b.debut.split('/').reverse().join('').localeCompare(a.debut.split('/').reverse().join(''))),
+    tri: (v(tri)?.data || []).map(x => x.libelle_tri || x.lib_tri || x.code_national_tri).filter(Boolean),
+    papi: (v(papi)?.data || []).map(x => x.libelle_papi || x.lib_papi || x.code_national_papi).filter(Boolean),
   };
 }
 
@@ -249,6 +263,28 @@ export async function permis(parcel, adresse) {
   const tri = (a, b) => (b.date || '').localeCompare(a.date || '');
   if (echecs.length === SITADEL.length) throw new Error('service Sitadel injoignable');
   return { ici: ici.sort(tri), rue: rue.sort(tri).slice(0, 8), millesime: Object.values(mils).sort().pop() || '', echecs };
+}
+
+// Études publiées (HAL, archive ouverte) qui parlent de ruissellement ou d'inondation sur la commune
+export async function etudes(commune) {
+  const q = `"${commune}" AND (ruissellement OR inondation OR "coulée de boue" OR coulées OR érosion)`;
+  const j = await getJSON(`https://api.archives-ouvertes.fr/search/?q=${encodeURIComponent(q)}&fl=title_s,uri_s,producedDateY_i,authFullName_s&rows=6`);
+  return (j.response?.docs || []).filter(d => new RegExp(commune.split(/[-\s]/)[0], 'i').test(d.title_s?.[0] || ''))
+    .map(d => ({ titre: d.title_s[0], url: d.uri_s, annee: d.producedDateY_i, auteurs: (d.authFullName_s || []).slice(0, 2).join(', ') }));
+}
+
+// Grille d'altitudes large (≈ 700 m de côté) pour suivre les écoulements autour du terrain
+export async function reliefLarge(lon, lat, rayonM = 350, n = 21) {
+  const dLat = rayonM / 110540, dLon = rayonM / (111320 * Math.cos(lat * Math.PI / 180));
+  const pts = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) pts.push([lon - dLon + 2 * dLon * i / (n - 1), lat - dLat + 2 * dLat * j / (n - 1)]);
+  const z = [];
+  for (let k = 0; k < pts.length; k += 150) { // par lots, pour garder des adresses courtes
+    const lot = pts.slice(k, k + 150);
+    const j = await getJSON(`https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?lon=${lot.map(p => p[0].toFixed(6)).join('|')}&lat=${lot.map(p => p[1].toFixed(6)).join('|')}&resource=ign_rge_alti_wld&zonly=true`);
+    z.push(...j.elevations);
+  }
+  return { n, pts, z, pas: 2 * rayonM / (n - 1) };
 }
 
 // ---------- Relief : grille d'altitudes sur l'emprise de la parcelle ----------

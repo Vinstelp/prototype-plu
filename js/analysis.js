@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796198368';
+import { askClaude } from './rules.js?v=1796198927';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -125,6 +125,19 @@ export function analyse(ctx) {
   }
 
   // --- Agent risques et sols ---
+  // --- Ruissellement : arrêtés CatNat, rapport à l'adresse, relief, études publiques ---
+  const cn = (risques.catnat || []).filter(x => /inond|coul|boue|ruissel/i.test(x.risque));
+  if (cn.length) add('Eau', cn.length >= 2 || cn.some(x => /boue/i.test(x.risque)) ? 'majeur' : 'mineur', `${cn.length} arrêté(s) de catastrophe naturelle « ${cn[0].risque.toLowerCase()} » sur la commune`,
+    `Événements reconnus : ${cn.slice(0, 4).map(x => x.debut).join(', ')}${cn.length > 4 ? '…' : ''}. Le ruissellement est un phénomène connu ici : il faut le localiser par rapport au terrain.`,
+    'Géorisques, arrêtés CatNat (GASPAR)', "Demander en mairie l'emprise des coulées passées et caler le plancher bas au-dessus du terrain naturel, sans sous-sol.");
+  const nappe = (risques.adresse || []).find(x => /nappe/i.test(x.libelle));
+  if (nappe && /existant/i.test(nappe.adresse || '')) add('Eau', 'mineur', 'Remontée de nappe possible à cette adresse', "Le rapport Géorisques signale un risque de remontée de nappe : caves et sous-sols peuvent être inondés.", 'Géorisques, rapport « mes risques »', 'Éviter les sous-sols ou prévoir un cuvelage.');
+  const ru = ctx.ruiss;
+  if (ru?.traverse) add('Eau', 'majeur', `Un axe de ruissellement traverse le terrain (bassin amont ≈ ${String(ru.axeProche.bassin_ha).replace('.', ',')} ha)`, "Calculé sur le relief : l'eau de pluie converge vers un talweg qui passe sur le terrain.", 'RGE ALTI (IGN), calcul des écoulements', "Laisser ce passage libre (jardin, noue), implanter les bâtiments de part et d'autre et surélever les seuils.");
+  else if (ru?.axeProche) add('Eau', 'mineur', `Axe de ruissellement à ${ru.axeProche.distance} m du terrain`, "Calculé sur le relief : un talweg passe tout près, l'eau peut déborder vers le terrain lors d'un orage.", 'RGE ALTI (IGN), calcul des écoulements', 'Vérifier sur place le sens des écoulements et protéger le côté exposé.');
+  if (ru?.cuvetteProche) add('Eau', 'mineur', 'Point bas (cuvette) sur ou près du terrain', "L'eau peut y stagner après un orage.", 'RGE ALTI (IGN), calcul des écoulements', "Ne pas implanter de logement au point bas, y prévoir un bassin ou une noue d'infiltration.");
+  for (const e of (ctx.etudes || []).slice(0, 2)) add('Eau', 'info', `Étude publique : ${e.titre}`, `${e.auteurs ? e.auteurs + ', ' : ''}${e.annee || ''}. À lire pour situer le terrain par rapport aux zones touchées.`, `HAL : ${e.url}`);
+
   const rga = risques.rga?.codeExposition;
   if (rga === '3') add('Risques', 'majeur', 'Argiles : exposition forte', "Retrait-gonflement des argiles : étude géotechnique obligatoire à la vente du terrain et fondations adaptées.", 'Géorisques, RGA', "Commander une étude G1 tôt et budgéter des fondations plus profondes.");
   else if (rga === '2') add('Risques', 'mineur', 'Argiles : exposition moyenne', "Étude géotechnique obligatoire à la vente du terrain, fondations à adapter.", 'Géorisques, RGA', "Commander une étude G1 avant l'offre.");

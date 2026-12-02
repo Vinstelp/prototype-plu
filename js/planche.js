@@ -1,7 +1,7 @@
 // Planche de synthèse d'une page (paysage) : plan des contraintes, enveloppe 3D, scénarios, vigilance.
 // Tout est dessiné en SVG à partir des géométries, pour s'imprimer net sans dépendre de la carte.
-import { localFrame } from './geo.js?v=1796198368';
-import { refTexte } from './data.js?v=1796198368';
+import { localFrame } from './geo.js?v=1796198927';
+import { refTexte } from './data.js?v=1796198927';
 
 const C = { bleu: '#0e4c6e', ciel: '#9fd3ef', vert: '#7cbf7a', orange: '#e0752d', gris: '#8d939b', grisC: '#c9cdd2', eau: '#1f6fd1', rouge: '#c8371e' };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -38,6 +38,10 @@ export function plan(S, W, H, opts = {}) {
   if (S.buildable) svg += `<path d="${geomPath(S.buildable.geometry)}" fill="#d7eef9" stroke="${C.bleu}" stroke-width=".8" fill-rule="evenodd"/>`;
   for (const b of S.existant?.batiments || []) svg += `<path d="${geomPath(b.f.geometry)}" fill="${C.gris}" fill-opacity=".55" stroke="#555" stroke-width=".8" stroke-dasharray="3 2"/>`;
   svg += `<path d="${path(pr)}" fill="none" stroke="${C.bleu}" stroke-width="2.4" stroke-dasharray="7 4"/>`;
+  // axes de ruissellement calculés sur le relief et points bas
+  for (const a of S.ruiss?.axes || []) { const [p1, p2] = a.geometry.coordinates.map(c => P(toXY(c))); if (Math.max(p1[0], p2[0]) < -20 || Math.min(p1[0], p2[0]) > W + 20 || Math.max(p1[1], p2[1]) < -20 || Math.min(p1[1], p2[1]) > H + 20) continue;
+    svg += `<line x1="${p1[0]}" y1="${p1[1]}" x2="${p2[0]}" y2="${p2[1]}" stroke="${C.eau}" stroke-width="${Math.min(5, 1 + a.properties.acc / 40)}" stroke-linecap="round" opacity=".7"/>`; }
+  for (const c of S.ruiss?.cuvettes || []) { const [x, y] = P(toXY(c.geometry.coordinates)); if (x > 0 && x < W && y > 0 && y < H) svg += `<circle cx="${x}" cy="${y}" r="5" fill="${C.eau}" fill-opacity=".25" stroke="${C.eau}"/>`; }
   // implantation retenue (parti)
   if (opts.blocs) for (const b of opts.blocs) svg += `<path d="${geomPath(b.geometry)}" fill="${C.orange}" fill-opacity=".8" stroke="#7a3410" stroke-width="1"/>`;
   // ruissellement : trois flèches dans le sens de la pente
@@ -71,6 +75,8 @@ export function plan(S, W, H, opts = {}) {
     svg += `<g transform="translate(${Math.max(4, Math.min(W - 124, q[0] - 60))},${Math.max(4, Math.min(H - 26, q[1] - 11))})"><rect width="120" height="22" fill="#eef6ea" stroke="${C.vert}"/><text x="60" y="15" text-anchor="middle" font-size="10" font-weight="700" fill="#2e6a48">Jardins, pleine terre</text></g>`;
   }
   if (opts.soleil) svg += `<g transform="translate(18,${H - 34})"><circle r="7" fill="#f4c542"/>${[...Array(8)].map((_, i) => { const t = i * Math.PI / 4; return `<line x1="${Math.cos(t) * 9}" y1="${Math.sin(t) * 9}" x2="${Math.cos(t) * 12}" y2="${Math.sin(t) * 12}" stroke="#d9a300" stroke-width="1.5"/>`; }).join('')}<text x="16" y="4" font-size="9.5" fill="#8a6500">Sud, soleil</text></g>`;
+  const cn = eauCatnat(S);
+  if ((!S.ter || S.ter.pente < 1.5) && (cn.length || S.ruiss?.axeProche)) svg += `<g transform="translate(${W - 150},8)"><rect width="142" height="34" fill="#fff" stroke="${C.orange}"/><text x="71" y="15" text-anchor="middle" font-size="10.5" font-weight="700" fill="${C.orange}">Ruissellement : risque</text><text x="71" y="28" text-anchor="middle" font-size="9.5" fill="${C.orange}">à localiser${cn.length ? `, ${cn.length} arrêté(s) CatNat` : ''}</text></g>`;
   if (S.ter && S.ter.pente >= 1.5) svg += `<g transform="translate(${W - 150},8)"><rect width="142" height="34" fill="#fff" stroke="${C.eau}"/><text x="71" y="15" text-anchor="middle" font-size="10.5" font-weight="700" fill="${C.eau}">Ruissellement vers ${esc(S.ter.sensEauTexte)}</text><text x="71" y="28" text-anchor="middle" font-size="9.5" fill="${C.eau}">pente ${fmt(S.ter.pente, 1)} %, ${fmt(S.ter.denivele, 1)} m</text></g>`;
   // nord et échelle
   const sc = [10, 20, 50, 100].find(v => v * k > 50) || 100;
@@ -161,7 +167,7 @@ export function plancheHTML(S) {
   const rnu = ['cc', 'rnu'].includes(S.rules.origine), R = S.rules;
   const regles = rnu ? `${S.gpu?.cc ? 'carte communale, donc RNU' : 'RNU'} : hauteur ${fmt(R.hauteur, 1)} m à justifier par les voisins (R111-28), D ≥ max(3 m, H/2) = ${fmt(R.reculLimites, 1)} m aux limites sauf sur limite (R111-17), H ≤ L sur rue (R111-16), insertion dans le paysage (R111-27).`
     : `hauteur ${fmt(R.hauteur, 1)} m, emprise ${R.ces ? R.ces + ' %' : 'non limitée'}, recul rue ${fmt(R.reculVoie, 1)} m, limites ${fmt(R.reculLimites, 1)} m, pleine terre ${R.pleineTerre} %${R.prospectVoie ? `, prospect H ≤ ${R.prospectVoie}×L + ${R.prospectVoieAjout} m` : ''}.`;
-  const risqueEau = (S.risques?.commune || []).filter(x => /inondation|coulée|ruissel/i.test(x));
+  const risqueEau = eauCatnat(S);
   const doutes = (S.relIA?.doutes || S.controles || []).filter(x => x.gravite !== 'faible').slice(0, 3);
   // ce que le client doit nous transmettre, déduit des manques
   const tr = [];
@@ -185,10 +191,10 @@ export function plancheHTML(S) {
         <li>${ex?.emprise ? `Bâti existant : ${fmt(ex.emprise)} m² au sol, ${ex.niveauxMax} niv.${ex.logements ? `, ${ex.logements} logts` : ''}` : 'Terrain sans bâti repéré'}</li>
         <li>${permis ? `${esc(permis.type || '')} n° ${esc(permis.numero || '')} ${esc(permis.etat)} (${esc(permis.date || '')})${permis.surfHab ? ` : ${permis.logements || 1} logt, ${fmt(permis.surfHab)} m²${permis.surfaceTerrain ? ` sur ${fmt(permis.surfaceTerrain)} m² de terrain déclaré` : ''}` : ''}` : 'Aucun permis enregistré depuis 2013'}</li>
         ${(S.membres?.length || 1) > 1 ? `<li>Unité foncière de ${S.membres.length} parcelles, ${fmt(S.parcelArea)} m²</li>` : ''}
-        ${risqueEau.length ? `<li>Risques connus sur la commune : ${esc(risqueEau.slice(0, 2).join(', ').toLowerCase())}</li>` : ''}
+        ${risqueEau.length ? `<li>Ruissellement : ${risqueEau.length} arrêté(s) CatNat « ${esc(risqueEau[0].risque.toLowerCase())} » (dernier : ${esc(risqueEau[0].debut)})${S.etudes?.length ? `, étude ${esc(S.etudes[0].auteurs.split(',')[0] || '')} ${S.etudes[0].annee}` : ''}</li>` : ''}
       </ul></div>
       ${plan(S, 520, 250, { blocs: S.picks[ri]?.blocs })}
-      <div class="pl-leg"><span><i style="border:2px dashed ${C.bleu}"></i>Limite de parcelle (cadastre)</span><span><i class="h"></i>Bandes de recul</span><span><i style="background:#d7eef9;border:1px solid ${C.bleu}"></i>Espace constructible</span><span><i style="background:${C.grisC}"></i>Bâti voisin</span><span><i style="background:${C.gris};opacity:.6"></i>Bâti existant</span><span><i style="background:${C.orange}"></i>Implantation proposée</span>${S.ter?.pente >= 1.5 ? `<span><i style="background:${C.eau}"></i>Ruissellement</span>` : ''}</div>
+      <div class="pl-leg"><span><i style="border:2px dashed ${C.bleu}"></i>Limite de parcelle (cadastre)</span><span><i class="h"></i>Bandes de recul</span><span><i style="background:#d7eef9;border:1px solid ${C.bleu}"></i>Espace constructible</span><span><i style="background:${C.grisC}"></i>Bâti voisin</span><span><i style="background:${C.gris};opacity:.6"></i>Bâti existant</span><span><i style="background:${C.orange}"></i>Implantation proposée</span>${S.ruiss?.axes?.length ? `<span><i style="background:${C.eau};height:3pt"></i>Axe de ruissellement (relief)</span>` : ''}${S.ter?.pente >= 1.5 ? `<span><i style="background:${C.eau}"></i>Ruissellement</span>` : ''}</div>
     </section>
     <section class="pl-box"><h3>2. Enveloppe volumétrique 3D</h3>
       
@@ -202,6 +208,7 @@ export function plancheHTML(S) {
       ${PA.phrase_cle ? `<li class="pl-parti"><b>Parti proposé</b> : ${esc(PA.phrase_cle)}</li>` : ''}
       <li><b>${rnu ? 'Urbanisme' : 'Règles'}</b> : ${esc(regles)}</li>
       ${vig.map(c => `<li><b>${esc(c.domaine)}</b> : ${esc(c.titre)}${c.parade ? ` → ${esc(cut(c.parade, 110))}` : ''}</li>`).join('')}
+      ${risqueEau.length || S.ruiss?.axeProche ? `<li><b>Risque hydraulique</b> : ${risqueEau.length ? `${risqueEau.length} arrêté(s) CatNat sur la commune${S.etudes?.length ? ` et une étude publique (${esc(S.etudes[0].annee)})` : ''}` : ''}${S.ruiss?.axeProche ? `${risqueEau.length ? ', ' : ''}axe de ruissellement ${S.ruiss.traverse ? 'sur le terrain' : `à ${S.ruiss.axeProche.distance} m`}` : ''} → à vérifier sur les parcelles (niveau, axes d'écoulement, mesures).</li>` : ''}
       <li><b>Accès et réseaux</b> : accès depuis la rue à organiser (visibilité, sécurité, R111-5), gestion des eaux pluviales, capacité des réseaux (eau, assainissement, électricité) à confirmer en mairie.</li>
       ${doutes.slice(0, 2).map(x => `<li class="pl-dt"><b>À vérifier</b> : ${esc(cut(x.point, 130))}</li>`).join('')}
     </ul></section>
@@ -213,6 +220,9 @@ export function plancheHTML(S) {
 }
 
 // Feuille de style de la planche, chargée une seule fois
+// Arrêtés CatNat liés à l'eau (inondation, coulée de boue), du plus récent au plus ancien
+export const eauCatnat = S => (S.risques?.catnat || []).filter(x => /inond|coul|boue|ruissel/i.test(x.risque));
+
 // Permis accordé (non annulé) depuis moins de 4 ans sur le terrain
 export function permisRecent(S) {
   const lim = new Date(); lim.setFullYear(lim.getFullYear() - 4);
