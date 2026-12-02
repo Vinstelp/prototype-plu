@@ -138,6 +138,7 @@ export async function claudeClient(apiKey) {
 }
 
 // Appel commun : Claude Opus 5.5, réflexion adaptative, sortie JSON contrainte, repli serveur en cas de refus
+const nice = e => new Error(({ 401: 'clé refusée, vérifiez-la dans « Clé IA »', 403: 'clé sans accès à ce modèle', 429: 'quota ou limite de débit atteint, réessayez plus tard', 529: 'service surchargé, réessayez plus tard' })[e?.status] || e?.error?.error?.message || e?.message || String(e));
 export async function askClaude(apiKey, { system, user, schema, effort = 'medium', maxTokens = 32000 }) {
   const client = await claudeClient(apiKey);
   const params = {
@@ -150,7 +151,8 @@ export async function askClaude(apiKey, { system, user, schema, effort = 'medium
   try {
     res = await client.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }).finalMessage();
   } catch (e) {
-    if (e?.status === 400) res = await client.messages.stream(params).finalMessage(); else throw e;
+    if (e?.status === 400) res = await client.messages.stream(params).finalMessage().catch(e2 => { throw nice(e2); });
+    else throw nice(e);
   }
   if (res.stop_reason === 'max_tokens') throw new Error('réponse de Claude tronquée');
   if (res.stop_reason === 'refusal') throw new Error("Claude a refusé la demande");
