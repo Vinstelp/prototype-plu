@@ -1,10 +1,10 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796239308';
-import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796239308';
-import { lectureBilans } from './analysis.js?v=1796239308';
-import { axeTexte } from './parti.js?v=1796239308';
+import { SOURCES, refTexte } from './data.js?v=1796244359';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796244359';
+import { lectureBilans } from './analysis.js?v=1796244359';
+import { axeTexte } from './parti.js?v=1796244359';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -34,7 +34,7 @@ export function noteHTML(S, level, h) {
   const { esc, fmt } = h;
   const p = S.parcel.properties, z = S.zone?.properties, d = S.gpu?.details, R = S.rules;
   const date = new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-  const syn = S.synthAI || S.synth || {};
+  const syn = avecAgent(S, S.synthAI || S.synth || {});
   const P = S.partiIA || S.parti || {};
   const ri = P.recoIdx >= 0 ? P.recoIdx : S.selIdx, reco = S.picks?.[ri];
   const pa = permisRecent(S);
@@ -110,10 +110,13 @@ export function noteHTML(S, level, h) {
   </section>`;
 }
 
+// Quand l'agent a vérifié le dossier, son verdict et son résumé remplacent ceux du site (il a relu aux sources)
+const avecAgent = (S, syn) => { const a = S.agent?.resultat; return a?.verdict ? { ...syn, verdict: a.verdict, synthese: a.resume || syn.synthese, _agent: true } : syn; };
+
 export function reportHTML(S, level, img, h) {
   const { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom } = h;
   const p = S.parcel.properties, z = S.zone?.properties;
-  const syn = S.synthAI || S.synth, d = S.gpu.details;
+  const syn = avecAgent(S, S.synthAI || S.synth), d = S.gpu.details;
   const P = S.partiIA || S.parti || { decisions: [], lecture: [], arbitrages: [], a_eviter: [] };
   const ri = P.recoIdx >= 0 ? P.recoIdx : S.selIdx, reco = S.picks[ri];
   const date = new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });

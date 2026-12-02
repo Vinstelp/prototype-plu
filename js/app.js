@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796239308';
-import * as Geo from './geo.js?v=1796239308';
-import * as R from './rules.js?v=1796239308';
-import * as A from './analysis.js?v=1796239308';
-import * as RL from './relecture.js?v=1796239308';
-import { reportHTML, tableauBilans } from './report.js?v=1796239308';
-import * as PA from './parti.js?v=1796239308';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796239308';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796239308';
+import * as D from './data.js?v=1796244359';
+import * as Geo from './geo.js?v=1796244359';
+import * as R from './rules.js?v=1796244359';
+import * as A from './analysis.js?v=1796244359';
+import * as RL from './relecture.js?v=1796244359';
+import { reportHTML, tableauBilans } from './report.js?v=1796244359';
+import * as PA from './parti.js?v=1796244359';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796244359';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796244359';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -645,8 +645,27 @@ function render() {
   if (!S) return;
   const p = S.parcel.properties;
   if (!S.gpu) { out.innerHTML = `<div class="card"><h2>Parcelle</h2><div class="big">${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}</div><p class="load">Collecte des données en cours…</p></div>`; return; }
+  // Analyse avec l'agent : rien n'est montré tant qu'il n'a pas tout vérifié (on ne livre pas un rapport non relu)
+  const attente = S.avecAgent && !(S.agent && (S.agent.resultat || S.agent.erreur || (S.agent.statut && !/en cours|préparation|démarrage/.test(S.agent.statut))));
+  $('#tabs').hidden = attente;
+  if (attente) { out.innerHTML = vAttenteAgent(); bind(); return; }
   out.innerHTML = ({ synthese: vSynthese, regles: vRegles, contraintes: vContraintes, implantation: vImplantation, bilan: vBilan, rapport: vRapport })[tab]();
   bind();
+}
+
+function vAttenteAgent() {
+  const p = S.parcel.properties, A_ = S.agent;
+  const l = (ok, txt) => `<li style="margin:3px 0">${ok === true ? '✓' : ok === false ? '○' : '…'} ${txt}</li>`;
+  const nWeb = S.web ? (S.web.elements?.length || 0) + (S.web.recherches || []).reduce((n, r) => n + (r.resultats?.length || 0), 0) : 0;
+  return `<div class="card"><h2>Analyse avec l'agent IA · ${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}</h2>
+    <p style="margin:0 0 8px;font-size:14px">Le rapport s'affichera quand l'agent aura relu et vérifié tout le dossier aux sources. Comptez quelques minutes ; vous pouvez laisser la page ouverte.</p>
+    <ul style="list-style:none;padding:0;margin:0;font-size:14px">
+      ${l(S.dureeAnalyse != null ? true : null, `Collecte des données publiques${S.dureeAnalyse != null ? ` (${S.dureeAnalyse} s)` : ''}`)}
+      ${l(S.webEtat === 'ok' ? true : S.webEtat === 'erreur' ? true : null, S.webEtat === 'ok' ? `Recherche web (${nWeb} résultats)` : S.webEtat === 'erreur' ? 'Recherche web indisponible' : 'Recherche web')}
+      ${l(A_?.session ? true : A_ ? null : false, 'Préparation du dossier pour l\'agent')}
+      ${l(A_?.session ? null : false, `Vérification par l'agent${A_?.nb ? ` : ${A_.nb} étapes` : ''}`)}
+    </ul>
+    ${(A_?.etapes || []).slice(-5).map(e => `<div class="hint">· ${esc(e.outil)} : ${esc(String(e.quoi).slice(0, 110))}</div>`).join('')}</div>`;
 }
 
 function vSynthese() {
@@ -877,10 +896,7 @@ function vBilan() {
 
 function vRapport() {
   return `<div class="card"><h2>Rapport de faisabilité</h2>
-    <p style="margin:0 0 10px;font-size:14px">Le rapport complet : note de synthèse pour le client, planche dessinée, avis et parti d'aménagement, volumétrie et scénarios, règles et contraintes avec parades, bilan promoteur de chaque scénario, ${S.agent?.resultat ? 'vérification par l\'agent IA, ' : ''}relecture et sources. Le nom du client et de votre société restent en mémoire dans ce navigateur.</p>
-    <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px">
-      <input id="client" placeholder="Nom du client" value="${esc(lire('plu_client'))}" style="flex:1 1 160px"><input id="emetteur" placeholder="Votre société (en-tête)" value="${esc(lire('plu_emetteur'))}" style="flex:1 1 160px">
-    </div>
+    <p style="margin:0 0 10px;font-size:14px">Le rapport complet : note de synthèse pour le client, planche dessinée, avis et parti d'aménagement, volumétrie et scénarios, règles et contraintes avec parades, bilan promoteur de chaque scénario, ${S.agent?.resultat ? 'vérification par l\'agent IA, ' : ''}relecture et sources.</p>
     <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:8px">
       <button id="btnPrint">Imprimer / PDF</button><button id="btnApercu" class="ghost">Aperçu</button>
     </div>
@@ -899,15 +915,14 @@ function bind() {
     if (!S.ajout && S.webDiffere) { S.webDiffere = false; lancerWeb(runId); if (S.rulesState !== 'attente' && S.rulesState !== 'pdf') { lancerTrous(runId); if (S.avecAgent && !S.agent) lancerAgent(true); } }
     render();
   });
-  for (const [id, k] of [['#client', 'plu_client'], ['#emetteur', 'plu_emetteur']]) $(id)?.addEventListener('change', e => { try { localStorage.setItem(k, e.target.value.trim()); } catch {} });
   $('#btnApercu')?.addEventListener('click', async () => {
     await plancheCSS();
     $('#apercu').className = 'pl-apercu';
-    $('#apercu').innerHTML = reportHTML(S, 'pro', null, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: lire('plu_client'), emetteur: lire('plu_emetteur') });
+    $('#apercu').innerHTML = reportHTML(S, 'pro', null, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: '', emetteur: '' });
   });
   $('#btnPrint')?.addEventListener('click', () => {
     let img = null; try { img = map.getCanvas().toDataURL('image/jpeg', 0.85); } catch {}
-    $('#report').innerHTML = reportHTML(S, 'pro', img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: lire('plu_client'), emetteur: lire('plu_emetteur') });
+    $('#report').innerHTML = reportHTML(S, 'pro', img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: '', emetteur: '' });
     plancheCSS().then(() => window.print());
   });
 }
