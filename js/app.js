@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796227742';
-import * as Geo from './geo.js?v=1796227742';
-import * as R from './rules.js?v=1796227742';
-import * as A from './analysis.js?v=1796227742';
-import * as RL from './relecture.js?v=1796227742';
-import { reportHTML } from './report.js?v=1796227742';
-import * as PA from './parti.js?v=1796227742';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796227742';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796227742';
+import * as D from './data.js?v=1796227818';
+import * as Geo from './geo.js?v=1796227818';
+import * as R from './rules.js?v=1796227818';
+import * as A from './analysis.js?v=1796227818';
+import * as RL from './relecture.js?v=1796227818';
+import { reportHTML } from './report.js?v=1796227818';
+import * as PA from './parti.js?v=1796227818';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796227818';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796227818';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -59,6 +59,24 @@ const map = new maplibregl.Map({
 });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
+// Rotation : boutons ↺ ↻ (15° par appui) et geste de rotation à deux doigts du trackpad (iPad, Mac : événements « gesture » de Safari)
+class RotationControl {
+  onAdd(m) {
+    const d = document.createElement('div'); d.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+    const b = (txt, titre, f) => { const x = document.createElement('button'); x.type = 'button'; x.title = titre; x.setAttribute('aria-label', titre); x.textContent = txt; x.style.fontSize = '18px'; x.onclick = f; d.appendChild(x); };
+    b('↺', 'Tourner la carte vers la gauche', () => m.easeTo({ bearing: m.getBearing() - 15, duration: 300 }));
+    b('↻', 'Tourner la carte vers la droite', () => m.easeTo({ bearing: m.getBearing() + 15, duration: 300 }));
+    return d;
+  }
+  onRemove() {}
+}
+map.addControl(new RotationControl(), 'bottom-right');
+{
+  const el = map.getContainer(); let b0 = 0;
+  el.addEventListener('gesturestart', e => { e.preventDefault(); b0 = map.getBearing(); }, { passive: false });
+  el.addEventListener('gesturechange', e => { e.preventDefault(); if (typeof e.rotation === 'number' && Math.abs(e.rotation) > 2) map.setBearing(b0 - e.rotation); }, { passive: false });
+  el.addEventListener('gestureend', e => e.preventDefault(), { passive: false });
+}
 const src = id => map.getSource(id);
 const mapReady = new Promise(r => { const t = setInterval(() => { if (map.getSource('parcel')) { clearInterval(t); r(); } }, 50); });
 document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => {
