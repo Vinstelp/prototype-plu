@@ -1,9 +1,9 @@
-import * as D from './data.js?v=1796194534';
-import * as Geo from './geo.js?v=1796194534';
-import * as R from './rules.js?v=1796194534';
-import * as A from './analysis.js?v=1796194534';
-import * as RL from './relecture.js?v=1796194534';
-import { reportHTML } from './report.js?v=1796194534';
+import * as D from './data.js?v=1796196135';
+import * as Geo from './geo.js?v=1796196135';
+import * as R from './rules.js?v=1796196135';
+import * as A from './analysis.js?v=1796196135';
+import * as RL from './relecture.js?v=1796196135';
+import { reportHTML } from './report.js?v=1796196135';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -36,17 +36,17 @@ const map = new maplibregl.Map({
       { id: 'plan', type: 'raster', source: 'plan' },
       { id: 'ortho', type: 'raster', source: 'ortho', layout: { visibility: 'none' } },
       { id: 'cadastre', type: 'raster', source: 'cadastre', minzoom: 15, paint: { 'raster-opacity': .7 } },
-      { id: 'zone-line', type: 'line', source: 'zone', paint: { 'line-color': '#b38600', 'line-width': 1.5, 'line-dasharray': [2, 2] } },
-      { id: 'eau', type: 'line', source: 'eau', paint: { 'line-color': '#1f6fd1', 'line-width': 3, 'line-opacity': .85 } },
-      { id: 'parcel-fill', type: 'fill', source: 'parcel', paint: { 'fill-color': '#0b5d63', 'fill-opacity': .12 } },
-      { id: 'parcel-line', type: 'line', source: 'parcel', paint: { 'line-color': '#0b5d63', 'line-width': 3 } },
-      { id: 'buildable', type: 'fill', source: 'buildable', paint: { 'fill-color': '#2f7d32', 'fill-opacity': .22 } },
-      { id: 'buildable-line', type: 'line', source: 'buildable', paint: { 'line-color': '#2f7d32', 'line-width': 1.5, 'line-dasharray': [3, 2] } },
-      { id: 'existant', type: 'line', source: 'existant', paint: { 'line-color': '#5b616b', 'line-width': 2, 'line-dasharray': [1, 1] } },
-      { id: 'bati3d', type: 'fill-extrusion', source: 'bdtopo', 'source-layer': 'batiment', minzoom: 15, layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': '#cfc9bd', 'fill-extrusion-height': ['coalesce', ['get', 'hauteur'], 6], 'fill-extrusion-opacity': .85 } },
-      { id: 'blocks', type: 'fill-extrusion', source: 'blocks', paint: { 'fill-extrusion-color': '#e0752d', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': ['get', 'b'], 'fill-extrusion-opacity': .9 } },
-      { id: 'flow', type: 'line', source: 'flow', paint: { 'line-color': '#1f6fd1', 'line-width': 4 }, layout: { 'line-cap': 'round' } },
-      { id: 'flow-head', type: 'symbol', source: 'flow', filter: ['==', ['get', 'k'], 'head'], layout: { 'text-field': '▲', 'text-size': 22, 'text-rotate': ['get', 'rot'], 'text-rotation-alignment': 'map', 'text-allow-overlap': true, 'text-font': ['Open Sans Regular'] }, paint: { 'text-color': '#1f6fd1' } },
+      { id: 'zone-line', type: 'line', source: 'zone', paint: { 'line-color': '#a24b20', 'line-width': 1.5, 'line-dasharray': [2, 2] } },
+      { id: 'eau', type: 'line', source: 'eau', paint: { 'line-color': '#2c6fb5', 'line-width': 3, 'line-opacity': .85 } },
+      { id: 'parcel-fill', type: 'fill', source: 'parcel', paint: { 'fill-color': '#292724', 'fill-opacity': .1 } },
+      { id: 'parcel-line', type: 'line', source: 'parcel', paint: { 'line-color': '#292724', 'line-width': 3 } },
+      { id: 'buildable', type: 'fill', source: 'buildable', paint: { 'fill-color': '#2e6a48', 'fill-opacity': .22 } },
+      { id: 'buildable-line', type: 'line', source: 'buildable', paint: { 'line-color': '#2e6a48', 'line-width': 1.5, 'line-dasharray': [3, 2] } },
+      { id: 'existant', type: 'line', source: 'existant', paint: { 'line-color': '#514c46', 'line-width': 2, 'line-dasharray': [1, 1] } },
+      { id: 'bati3d', type: 'fill-extrusion', source: 'bdtopo', 'source-layer': 'batiment', minzoom: 15, layout: { visibility: 'none' }, paint: { 'fill-extrusion-color': '#d3cfc7', 'fill-extrusion-height': ['coalesce', ['get', 'hauteur'], 6], 'fill-extrusion-opacity': .85 } },
+      { id: 'blocks', type: 'fill-extrusion', source: 'blocks', paint: { 'fill-extrusion-color': '#e96923', 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': ['get', 'b'], 'fill-extrusion-opacity': .9 } },
+      { id: 'flow', type: 'line', source: 'flow', paint: { 'line-color': '#2c6fb5', 'line-width': 4 }, layout: { 'line-cap': 'round' } },
+      { id: 'flow-head', type: 'symbol', source: 'flow', filter: ['==', ['get', 'k'], 'head'], layout: { 'text-field': '▲', 'text-size': 22, 'text-rotate': ['get', 'rot'], 'text-rotation-alignment': 'map', 'text-allow-overlap': true, 'text-font': ['Open Sans Regular'] }, paint: { 'text-color': '#2c6fb5' } },
     ],
   },
 });

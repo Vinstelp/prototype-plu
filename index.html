@@ -4,8 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Faisabilité PLU</title>
+<meta name="theme-color" content="#6e240b">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/InstrumentSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="css/app.css?v=1796192667">
+<link rel="stylesheet" href="css/app.css?v=1796196135">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/@turf/turf@7.2.0/turf.min.js"></script>
 </head>
@@ -13,9 +16,11 @@
 <aside>
   <header>
     <div class="top">
-      <h1>Que peut-on construire ici ?</h1>
+      <a class="logo" href="./" aria-label="Faisabilité PLU, accueil"><svg viewBox="0 0 40 36" width="24" height="22" fill="none" aria-hidden="true"><path d="M25 5H13L5 18l8 13h12L17 18Z" stroke="currentColor" stroke-width="3.6" stroke-linejoin="round"/><path d="m27 8 8 10-8 10" stroke="currentColor" stroke-width="3.6" stroke-linejoin="round"/></svg><span>Faisabilité PLU</span></a>
       <button class="icon" id="btnKey" title="Clé Claude">Clé IA</button>
     </div>
+    <p class="kicker">Étude de capacité d'une parcelle</p>
+    <h1>Que peut-on construire ici ?</h1>
     <p class="sub">Une adresse, une référence cadastrale (ex. <b>69123 AB 62</b>) ou un clic sur la carte.</p>
     <form class="search" id="f" autocomplete="off">
       <input id="q" placeholder="20 rue de la République, Lyon" aria-label="Adresse ou parcelle">
@@ -42,11 +47,11 @@
     <button id="b3d">3D</button><button id="bGab" class="on">Gabarit</button><button id="bEau" class="on">Eau</button>
   </div>
   <div class="legend">
-    <div><i style="background:#0b5d63"></i>Parcelle</div>
-    <div><i style="background:#2f7d32;opacity:.5"></i>Zone constructible au sol</div>
-    <div><i style="background:#e0752d"></i>Bâtiments du scénario</div>
-    <div><i style="border:2px dashed #5b616b;background:none"></i>Bâti existant</div>
-    <div><i style="background:#1f6fd1"></i>Cours d'eau, sens de la pente</div>
+    <div><i style="background:#292724"></i>Parcelle</div>
+    <div><i style="background:#2e6a48;opacity:.55"></i>Zone constructible au sol</div>
+    <div><i style="background:#e96923"></i>Bâtiments du scénario</div>
+    <div><i style="border:2px dashed #514c46;background:none"></i>Bâti existant</div>
+    <div><i style="background:#2c6fb5"></i>Cours d'eau, sens de la pente</div>
   </div>
 </main>
 <dialog id="dlgKey">
@@ -57,6 +62,6 @@
   <div class="row"><button class="ghost" id="keyDel" type="button">Effacer</button><button class="ghost" id="keyCancel" type="button">Annuler</button><button id="keySave" type="button">Enregistrer</button></div>
 </dialog>
 <div id="report"></div>
-<script type="module" src="js/app.js?v=1796194534"></script>
+<script type="module" src="js/app.js?v=1796196135"></script>
 </body>
 </html>
