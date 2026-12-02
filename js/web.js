@@ -1,4 +1,4 @@
-import { lireBande } from './rules.js?v=1796244811';
+import { lireBande } from './rules.js?v=1796246912';
 // Recherche web (Exa) : une passe « deep » large sur l'adresse, puis 2 à 4 recherches ciblées
 // sur ce qu'elle signale et sur ce que le site a repéré. Exa refuse les appels directs depuis un
 // navigateur (CORS) : on passe par un relais (Cloudflare Worker, voir worker/exa-relais.js).
@@ -173,6 +173,10 @@ export function trous(S) {
   if (!S.gpu?.docs?.length && S.gpu?.rnu === false)
     t.push({ cle: 'document', titre: "Document d'urbanisme absent du Géoportail", pourquoi: "la commune n'est pas au RNU mais aucun document n'est en ligne",
       query: `Quel document d'urbanisme s'applique à ${commune} : PLU, PLU intercommunal ou carte communale ? Est-il approuvé, à quelle date, et où le consulter ?`, schema: SCH_QUESTION });
+  // Logements sociaux : le statut SRU de la commune (taux, carence) et le PLH ne sont dans aucune base nationale à jour
+  if (['probable', 'à vérifier'].includes(S.sru?.soumise))
+    t.push({ cle: 'sru', titre: 'Logements sociaux : statut SRU de la commune et PLH', pourquoi: S.sru.soumise === 'probable' ? 'commune a priori soumise à la loi SRU : taux et carence inconnus' : 'commune peut-être soumise à la loi SRU',
+      query: `${commune} : la commune est-elle soumise à l'article 55 de la loi SRU ? Quel est son taux de logements sociaux, est-elle déficitaire ou carencée (arrêté de carence, bilan triennal 2023-2025) ? Le PLU, une OAP ou le programme local de l'habitat (PLH)${S.sru.epci ? ` de ${S.sru.epci}` : ''} imposent-ils une part de logements sociaux dans les opérations privées, et à partir de quel seuil ?`, schema: SCH_QUESTION });
   for (const c of (S.constats || []).filter(c => c.ppr)) {
     t.push({ cle: 'ppr-' + c.ppr, titre: `Zonage du ${c.titre.toLowerCase()}`, pourquoi: 'le plan de prévention s\'applique mais sa zone sur la parcelle est inconnue',
       query: `${c.titre} de ${commune}${c.source.split(' : ')[1] ? ` (${c.source.split(' : ')[1]})` : ''} : quelle zone (rouge, bleue…) couvre ${S.label || 'la ' + D_ref(p)}, et que permet-elle pour des logements neufs ?`, schema: SCH_QUESTION });

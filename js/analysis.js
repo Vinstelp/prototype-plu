@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796244811';
+import { askClaude } from './rules.js?v=1796246912';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -120,6 +120,23 @@ export function analyse(ctx) {
   if (mix.length) {
     const pc = /(\d{2})\s?%/.exec(mix.map(p => `${p.properties.libelle} ${p.properties.txt}`).join(' '))?.[1];
     add('Règlement', 'majeur', `Secteur de mixité sociale${pc ? ` : ${pc} % de logements sociaux` : ''}`, `Le plan impose une part de logements sociaux dans les programmes${pc ? ` (${pc} %, souvent au-delà d'un seuil de logements ou de surface)` : ' (taux à lire dans le règlement)'}. Ces logements se vendent à un bailleur à prix encadré : le bilan baisse.`, 'PLU, prescription de mixité sociale', rules.logementSocial ? `Le bilan en tient compte (${rules.logementSocial} % vendus à un bailleur).` : "Saisir le taux dans l'onglet Règles pour qu'il entre dans le bilan.");
+  }
+  // Logements sociaux : règlement entier (dispositions générales) et statut de la commune (loi SRU)
+  const soc = ctx.social, sru = ctx.sru;
+  if (!mix.length && rules.logementSocial > 0 && /^Règlement p\./.test(rules.logementSocialSource || ''))
+    add('Programme', 'majeur', `Logements sociaux imposés : ${rules.logementSocial} %${rules.logementSocialSeuil ? ` à partir de ${rules.logementSocialSeuil} logements` : rules.logementSocialSeuilM2 ? ` au-delà de ${rules.logementSocialSeuilM2} m² de plancher` : ''}`,
+      `Le règlement impose une part de logements sociaux dans les opérations. Ces logements se vendent à un bailleur à prix encadré, ce qui baisse le chiffre d'affaires. ${rules.logementSocialSource}`,
+      `PLU, règlement p. ${soc?.retenu?.page || '?'}`, `Le bilan en tient compte${rules.logementSocialSeuil ? ` dès ${rules.logementSocialSeuil} logements` : ''}. Rencontrer tôt un bailleur social pour caler le prix de vente.`);
+  else if (!mix.length && !(rules.logementSocial > 0) && soc?.passages?.length)
+    add('Programme', 'mineur', 'Le règlement parle de logements sociaux sans taux lisible pour cette zone',
+      `Passage repéré p. ${soc.passages.slice(0, 3).map(x => x.page).join(', ')} : « ${soc.passages[0].phrase.slice(0, 260)}… »`, 'PLU, règlement', "Lire ces pages : une part sociale ou un seuil peuvent s'appliquer au projet.");
+  if (sru && !sru.erreur) {
+    const qui = `${sru.commune} compte ${sru.population?.toLocaleString('fr-FR')} habitants${sru.epci ? ` et fait partie de ${sru.epci} (${sru.populationEpci?.toLocaleString('fr-FR')} habitants${sru.plusGrande ? `, dont ${sru.plusGrande.nom} avec ${sru.plusGrande.population.toLocaleString('fr-FR')}` : ''})` : ''}.`;
+    const effet = "Une commune soumise doit atteindre 20 ou 25 % de logements sociaux. Si elle est en retard, elle demande souvent une part sociale aux opérations privées. Si elle est carencée (arrêté du préfet), toute opération de plus de 12 logements ou de plus de 800 m² de plancher doit compter au moins 30 % de logements locatifs sociaux (code de la construction et de l'habitation, art. L.111-24), et le préfet exerce le droit de préemption.";
+    const verif = "Vérifier le taux de logements sociaux de la commune, un éventuel arrêté de carence (bilan triennal SRU, préfecture) et le programme local de l'habitat (PLH) de l'intercommunalité.";
+    if (sru.soumise === 'probable') add('Programme', rules.logementSocial > 0 ? 'mineur' : 'majeur', 'Commune soumise à la loi SRU (logements sociaux)', `${qui} Elle remplit les seuils de l'article 55 de la loi SRU (art. L.302-5 du code de la construction et de l'habitation). ${effet}`, `Population : geo.api.gouv.fr (INSEE) · seuils de l'art. L.302-5 CCH`, verif);
+    else if (sru.soumise === 'à vérifier') add('Programme', 'info', 'Loi SRU : statut de la commune à vérifier', `${qui} Elle dépasse le seuil de ${sru.seuil.toLocaleString('fr-FR')} habitants, mais son intercommunalité ne remplit pas les conditions ; elle peut l'être par son agglomération (INSEE). ${effet}`, 'Population : geo.api.gouv.fr (INSEE)', verif);
+    else if (!(rules.logementSocial > 0) && !mix.length && !soc?.passages?.length) add('Programme', 'info', 'Pas d\'obligation de logements sociaux repérée', `${qui} Elle est sous le seuil de la loi SRU (${sru.seuil.toLocaleString('fr-FR')} habitants), et ni le plan ni le règlement lu n'imposent de part sociale.`, 'Population : geo.api.gouv.fr (INSEE) · PLU', 'Confirmer avec le programme local de l\'habitat (PLH) de l\'intercommunalité, s\'il existe.');
   }
   const oap = gpu.prescriptions.filter(p => /OAP|orientation/i.test(`${p.properties.libelle} ${p.properties.txt}`));
   const O = ctx.oap;
@@ -397,7 +414,9 @@ export function bilan(sdp, rules, prixDVF, idf, p = {}) {
   const typo = mais ? 'maisons' : 'collectif';
   const shab = sdp * (mais ? 0.9 : P.shabRatio);
   const nbLog = mais ? Math.max(1, p.nbLots || Math.round(shab / 100)) : Math.max(1, Math.round(shab / P.tailleLogement));
-  const partSoc = Math.min(100, Math.max(0, rules.logementSocial || 0)) / 100;
+  // la part sociale ne s'applique qu'au-delà du seuil fixé par le règlement (nombre de logements ou surface de plancher)
+  const sousSeuil = (rules.logementSocialSeuil && nbLog < rules.logementSocialSeuil) || (rules.logementSocialSeuilM2 && sdp <= rules.logementSocialSeuilM2);
+  const partSoc = sousSeuil ? 0 : Math.min(100, Math.max(0, rules.logementSocial || 0)) / 100;
   const shabSoc = shab * partSoc, shabLibre = shab - shabSoc;
   const caTTC = shabLibre * prixNeuf + shabSoc * P.prixSocialM2 * 1.1, caHT = shabLibre * prixNeuf / 1.2 + shabSoc * P.prixSocialM2;
   // maisons : stationnement sur la parcelle (garage ou place extérieure), pas de sous-sol

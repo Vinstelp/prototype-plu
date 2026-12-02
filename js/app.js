@@ -1,12 +1,13 @@
-import * as D from './data.js?v=1796244811';
-import * as Geo from './geo.js?v=1796244811';
-import * as R from './rules.js?v=1796244811';
-import * as A from './analysis.js?v=1796244811';
-import * as RL from './relecture.js?v=1796244811';
-import { reportHTML, tableauBilans } from './report.js?v=1796244811';
-import * as PA from './parti.js?v=1796244811';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796244811';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796244811';
+import * as D from './data.js?v=1796246912';
+import * as Geo from './geo.js?v=1796246912';
+import * as R from './rules.js?v=1796246912';
+import * as A from './analysis.js?v=1796246912';
+import * as RL from './relecture.js?v=1796246912';
+import { reportHTML, tableauBilans } from './report.js?v=1796246912';
+import * as PA from './parti.js?v=1796246912';
+import * as OB from './obligations.js?v=1796246912';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796246912';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796246912';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -260,6 +261,7 @@ async function run(parcel, label, membres, opts = {}) {
   S.avecAgent = !!opts.agent;
   S.webDiffere = opts.web === false; // ajout de parcelles : la recherche web attend « Terminer la sélection »
   if (!S.webDiffere) lancerWeb(id);
+  S.sru = null; OB.statutSRU(parcel.properties.code_insee, parcel.properties.code_dep).then(x => { if (id === runId) { S.sru = x; if (S.edges) recompute(); } }, e => { if (id === runId) S.sru = { erreur: e.message }; });
   labelP.then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
   const [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr, large, etu, dens, nat] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
@@ -379,7 +381,7 @@ function recompute() {
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
+  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, sru: S.sru, social: S.social, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
   corrigerConstats();
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   const parDefaut = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2;
@@ -463,6 +465,7 @@ async function readReglement(force) {
     if (id !== runId) return;
     S.zp = R.zonePages(S.pages, S.zone.properties.libelle);
     // Règlement découpé en plusieurs fichiers (livres, dispositions générales à part) : on essaie les autres pièces
+    const pages0 = S.pages, url0 = S.reglementUrl;
     if (!S.zp || S.pages.length < 3) {
       for (const u of D.reglementFichiers(S.zone, S.gpu.details).filter(u => u !== url).slice(0, 6)) {
         status(`Le règlement est en plusieurs fichiers : lecture de ${esc(decodeURIComponent(u.split('/').pop()))}…`, 70);
@@ -470,7 +473,9 @@ async function readReglement(force) {
         if (id !== runId) return;
       }
     }
-    if (!S.zp) { S.rulesState = 'zone-introuvable'; recompute(); finish(); return; }
+    // Logements sociaux : le règlement entier (dispositions générales comprises), pas seulement les pages de la zone
+    lireSocial(pages0, url0);
+    if (!S.zp) { S.rulesState = 'zone-introuvable'; appliquerSocial(); recompute(); finish(); return; }
     const key = apiKey();
     if (key) {
       S.rulesState = 'ia'; render(); status(`Claude lit les pages ${S.zp.debut} à ${S.zp.fin} du règlement (zone ${esc(S.zone.properties.libelle)})…`, 80);
@@ -490,8 +495,27 @@ async function readReglement(force) {
     S.rulesState = 'erreur'; S.rulesErr = err.message;
   }
   if (id !== runId) return;
+  appliquerSocial();
   recompute();
   finish();
+}
+function lireSocial(pages0, url0) {
+  try {
+    const zl = S.zone?.properties?.libelle;
+    const a = OB.socialDansReglement(S.pages, zl), b = pages0 && pages0 !== S.pages ? OB.socialDansReglement(pages0, zl) : { passages: [], retenu: null };
+    const nomF = u => { try { return decodeURIComponent(u.split('/').pop()); } catch { return 'règlement'; } };
+    a.passages.forEach(x => x.url = S.reglementUrl); b.passages.forEach(x => x.url = url0);
+    const passages = [...a.passages, ...b.passages].slice(0, 8);
+    const retenu = a.retenu || b.retenu;
+    S.social = { passages, retenu: retenu && { ...retenu, fichier: nomF(retenu.url || S.reglementUrl || '') } };
+  } catch (e) { console.warn(e); S.social = null; }
+}
+// Taux lu dans le règlement entier : repris seulement si la lecture de la zone n'en a pas donné
+function appliquerSocial() {
+  const t = S.social?.retenu;
+  if (!t || S.rules.logementSocial > 0) return;
+  S.rules = { ...S.rules, logementSocial: t.pct, logementSocialSeuil: t.seuilLogements || null, logementSocialSeuilM2: t.seuilM2 || null,
+    logementSocialSource: `Règlement p. ${t.page}${t.toutes ? ' (dispositions valables pour toutes les zones)' : ''}${t.seuilLogements ? `, à partir de ${t.seuilLogements} logements` : t.seuilM2 ? `, au-delà de ${t.seuilM2} m² de plancher` : ''} : « ${t.phrase.slice(0, 220)}… »` };
 }
 
 async function finish() {
@@ -667,6 +691,7 @@ function dossier() {
     scenarios: S.picks.map(p => ({ nom: p.label, orientation_deg: p.orientation, sdp_m2: Math.round(p.sdp), emprise_m2: Math.round(p.emprise), niveaux: p.niveaux, batiments: p.nbBlocs, terrassement_m3: p.terrassement, angle_avec_ecoulement_deg: p.barrageEau })),
     bilan: S.bilan && { prix_vente_m2: S.bilan.prixNeuf, ca_ht: Math.round(S.bilan.caHT), charge_fonciere: Math.round(S.bilan.charge), prix_terrain_max: Math.round(S.bilan.prixTerrain) },
     marche_dvf: S.dvf,
+    obligations_logement_social: { statut_sru_commune: S.sru, taux_retenu: S.rules.logementSocial || 0, source_taux: S.rules.logementSocialSource, passages_du_reglement: (S.social?.passages || []).map(x => ({ page: x.page, fichier: x.url, taux_pct: x.pct, seuil_logements: x.seuilLogements, seuil_m2: x.seuilM2, phrase: x.phrase })) },
   };
 }
 

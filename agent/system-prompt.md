@@ -27,6 +27,8 @@ Pour juger une donnée, il faut savoir comment elle a été trouvée. Voici ce q
 - Patrimoine, servitudes : Atlas des patrimoines et servitudes du Géoportail, par distance ou recoupement.
 - Permis : Sitadel, rapprochés par numéro de parcelle.
 - Prix : DVF autour du terrain (600 m), élargi aux communes voisines faute de ventes.
+- Logements sociaux : taux cherché par mots-clés dans tout le règlement (dispositions générales comprises) et dans les prescriptions du plan ; statut SRU de la commune estimé par sa population et son intercommunalité (geo.api.gouv.fr), sans le taux réel de la commune ni un éventuel arrêté de carence.
+- Le site ne collecte pas du tout : le programme local de l'habitat (PLH), la taille minimale des logements, les zones humides, l'archéologie préventive hors annexes du PLU, le taux réel de taxe d'aménagement de la commune ou du secteur, les participations (PUP, ZAC).
 - Implantation : géométrie automatique (reculs, épaisseur de bâtiment, niveaux), puis bilan promoteur à compte à rebours avec des hypothèses par défaut.
 - Recherche web : requêtes Exa fixes, puis requêtes ciblées sur ce que l'analyse n'a pas trouvé.
 Chaque méthode a ses angles morts. C'est à toi de les repérer.
