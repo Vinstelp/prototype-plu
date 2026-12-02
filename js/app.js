@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796227560';
-import * as Geo from './geo.js?v=1796227560';
-import * as R from './rules.js?v=1796227560';
-import * as A from './analysis.js?v=1796227560';
-import * as RL from './relecture.js?v=1796227560';
-import { reportHTML } from './report.js?v=1796227560';
-import * as PA from './parti.js?v=1796227560';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796227560';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796227560';
+import * as D from './data.js?v=1796227742';
+import * as Geo from './geo.js?v=1796227742';
+import * as R from './rules.js?v=1796227742';
+import * as A from './analysis.js?v=1796227742';
+import * as RL from './relecture.js?v=1796227742';
+import { reportHTML } from './report.js?v=1796227742';
+import * as PA from './parti.js?v=1796227742';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796227742';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796227742';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -80,6 +80,7 @@ async function confirmerClic(lon, lat) {
   if (n !== clicId) return;
   if (!p) { status('Aucune parcelle cadastrale ici (voirie ou domaine public ?).'); return; }
   src('parcel').setData(p);
+  { const b = turf.bbox(p); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 }); } // zoom sur la parcelle, sans rien lancer
   status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)} sélectionnée. Lancer l'analyse ? Elle déclenche ${COUT_WEB}. <button id="clicOk">Analyser cette parcelle</button> <button class="ghost" id="clicNon">Annuler</button>`);
   $('#clicOk').onclick = () => { clicId++; run(p, null); };
   $('#clicNon').onclick = () => { clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Sélection annulée : l\'analyse affichée est inchangée.' : 'Sélection annulée.'); };
