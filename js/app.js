@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796244359';
-import * as Geo from './geo.js?v=1796244359';
-import * as R from './rules.js?v=1796244359';
-import * as A from './analysis.js?v=1796244359';
-import * as RL from './relecture.js?v=1796244359';
-import { reportHTML, tableauBilans } from './report.js?v=1796244359';
-import * as PA from './parti.js?v=1796244359';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796244359';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796244359';
+import * as D from './data.js?v=1796244670';
+import * as Geo from './geo.js?v=1796244670';
+import * as R from './rules.js?v=1796244670';
+import * as A from './analysis.js?v=1796244670';
+import * as RL from './relecture.js?v=1796244670';
+import { reportHTML, tableauBilans } from './report.js?v=1796244670';
+import * as PA from './parti.js?v=1796244670';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796244670';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796244670';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -380,11 +380,13 @@ function recompute() {
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
   S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
+  corrigerConstats();
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   const parDefaut = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2;
   // un bilan par scénario : individuel groupé en maisons, le reste en collectif
   S.bilans = S.bloque ? [] : S.picks.map(pk => A.bilan(pk.sdp, r, S.dvf, S.idf, { ...S.bilanP, parcelArea: S.parcelArea, reglesParDefaut: parDefaut, typo: pk.cle === 'maisons' ? 'maisons' : 'collectif', nbLots: pk.cle === 'maisons' ? pk.nbBlocs : null }));
   S.bilan = S.bilans[S.selIdx] || null;
+  S.bilanAgent = bilanAgent(r, parDefaut);
   const pm = S.picks.find(x => x.cle === 'maisons');
   S.lotissement = S.bloque || !pm ? null : A.lotissement(pm.nbBlocs, S.parcelArea, S.dvf, S.bilanP);
   S.synth = A.localSynthese(S.constats, S.picks[S.selIdx] || S.picks[0], S.bilan, S.existant);
@@ -393,6 +395,54 @@ function recompute() {
   drawScenario();
   render();
 }
+
+// ---------------- Corrections de l'agent IA, appliquées à chaque onglet ----------------
+const CS = () => S?.agent?.resultat?.corrections_site || null;
+const normT = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const REGLES_AGENT = { hauteur: 'Hauteur maximale', ces: 'Emprise au sol', reculVoie: 'Recul sur rue', reculLimites: 'Recul aux limites', pleineTerre: 'Pleine terre', stationnement: 'Stationnement', logementSocial: 'Logements sociaux' };
+// Règles et prix vérifiés par l'agent : posés une fois, puis tout est recalculé (implantation, bilans, contraintes)
+function appliquerAgent() {
+  const c = CS();
+  if (!c || S.agentApplique) return;
+  S.agentApplique = true;
+  S.reglesAgent = [];
+  for (const [k, o] of Object.entries(c.regles || {})) {
+    if (!(k in REGLES_AGENT) || !o || typeof o !== 'object') continue;
+    const sk = SRC_KEY[k] || k + 'Source', avant = S.rules[k];
+    const v = typeof o.valeur === 'number' && isFinite(o.valeur) && o.valeur >= 0 ? o.valeur : null;
+    if (v != null) S.rules[k] = v;
+    else if (k === 'ces') S.rules.ces = 0; // 0 = pas de limite
+    S.rules[sk] = `Vérifié par l'agent IA${v == null ? ' : non réglementé' : ''} · ${o.source || 'source non citée'}`;
+    S.reglesAgent.push({ cle: k, nom: REGLES_AGENT[k], avant, apres: v, source: o.source || '' });
+  }
+  const pv = c.prix_vente_m2;
+  if (pv && typeof pv.valeur === 'number' && pv.valeur > 300 && !S.bilanP.prixNeufM2) { S.bilanP.prixNeufM2 = pv.valeur; S.bilanP.prixNeufSource = `vérifié par l'agent IA : ${pv.source || 'source non citée'}`; }
+  recompute();
+}
+// Points faux retirés, points trouvés par l'agent ajoutés (recalculé à chaque recompute)
+function corrigerConstats() {
+  const c = CS();
+  if (!c) return;
+  const faux = (c.constats_faux || []).map(normT).filter(t => t.length > 3);
+  S.constatsRetires = [];
+  if (faux.length) S.constats = S.constats.filter(x => { const t = normT(x.titre); const ko = faux.some(f => t === f || t.includes(f) || f.includes(t)); if (ko) S.constatsRetires.push(x); return !ko; });
+  const G = ['bloquant', 'majeur', 'mineur', 'info'];
+  for (const a of c.constats_ajoutes || []) {
+    if (!a?.titre) continue;
+    S.constats.push({ domaine: a.domaine || 'Agent IA', gravite: G.includes(a.gravite) ? a.gravite : 'mineur', titre: a.titre, detail: a.detail || '', source: `Agent IA · ${a.source || 'source non citée'}`, agent: true });
+  }
+  S.constats.sort((x, y) => G.indexOf(x.gravite) - G.indexOf(y.gravite));
+}
+// Bilan refait sur le programme retenu par l'agent (OAP, règlement vérifié)
+function bilanAgent(r, parDefaut) {
+  const pg = CS()?.programme;
+  if (!pg || !(pg.logements > 0 || pg.surface_plancher_m2 > 0)) return null;
+  const mais = /maison|individu/i.test(pg.typologie || '');
+  const sdp = pg.surface_plancher_m2 > 0 ? pg.surface_plancher_m2 : pg.logements * (mais ? 105 : 68);
+  try { const b = A.bilan(sdp, r, S.dvf, S.idf, { ...S.bilanP, parcelArea: S.parcelArea, reglesParDefaut: parDefaut && !S.reglesAgent?.length, typo: mais ? 'maisons' : 'collectif', nbLots: mais && pg.logements > 0 ? pg.logements : null }); return b && { ...b, programme: pg, sdpAgent: sdp }; }
+  catch (e) { console.warn(e); return null; }
+}
+const bandeauAgent = html => S.agent?.resultat ? `<div class="card" style="border-left:4px solid var(--ok,#2e7d32)"><h2 style="margin-bottom:4px">Vérifié par l'agent IA <span class="tag">confiance ${esc(S.agent.resultat.confiance || '?')}</span></h2>${html}</div>` : '';
 
 async function readReglement(force) {
   const id = runId;
@@ -565,7 +615,7 @@ async function suivreAgent(sess) {
       const j = await relaisPost('/agent/poll', { session: sess.agent.session });
       Object.assign(sess.agent, { statut: j.statut, etapes: j.etapes, nb: j.nb_etapes, cout: j.cout_usd, resultat: j.resultat, dernier: j.dernier_message });
     } catch (e) { sess.agent.erreurPoll = e.message; }
-    if (S === sess) { render(); majStatut(); }
+    if (S === sess) { if (sess.agent.resultat) appliquerAgent(); render(); majStatut(); }
     if (sess.agent.statut !== 'en cours') return;
   }
 }
@@ -669,13 +719,14 @@ function vAttenteAgent() {
 }
 
 function vSynthese() {
-  const s = S.picks[S.selIdx], z = S.zone?.properties, syn = S.synthAI || S.synth, p = S.parcel.properties;
-  const ai = S.synthAI ? '<span class="tag">Analyse Claude</span>' : S.aiState === 'en-cours' ? '<span class="tag">Claude analyse…</span>' : '<span class="tag">Synthèse automatique</span>';
+  const s = S.picks[S.selIdx], z = S.zone?.properties, p = S.parcel.properties, ag = S.agent?.resultat;
+  const syn = ag?.verdict ? { ...(S.synthAI || S.synth), verdict: ag.verdict, synthese: ag.resume || (S.synthAI || S.synth).synthese } : (S.synthAI || S.synth);
+  const ai = ag?.verdict ? `<span class="tag">Vérifié par l'agent IA${ag.verdict_change ? ' · verdict corrigé' : ''}</span>` : S.synthAI ? '<span class="tag">Analyse Claude</span>' : S.aiState === 'en-cours' ? '<span class="tag">Claude analyse…</span>' : '<span class="tag">Synthèse automatique</span>';
   return `
   <div class="card"><h2>${(S.membres?.length || 1) > 1 ? `${S.membres.length} parcelles` : 'Parcelle'} ${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}${S.label ? ` · ${esc(S.label)}` : ''}</h2>
     ${S.adresseDoute?.length ? `<p class="err" style="margin:0 0 6px">Adresse à confirmer : ${esc(S.adresseDoute.join(', '))}. Cliquez sur la bonne parcelle si ce n'est pas elle.</p>` : S.approx ? `<p class="hint" style="margin:0 0 6px">Adresse sans numéro : la parcelle la plus proche du point de la rue a été retenue. Cliquez sur la bonne parcelle si ce n'est pas elle.</p>` : ''}
     <p class="hint" style="margin:0 0 8px">${S.ajout ? '<b>Cliquez sur la carte</b> sur une parcelle pour l\'ajouter (ou la retirer). ' : ''}<button class="ghost" id="btnAjout">${S.ajout ? 'Terminer la sélection' : 'Ajouter ou retirer des parcelles voisines'}</button>${(S.membres?.length || 1) > 1 ? ` Terrain de ${fmt(S.parcelArea)} m² au total.` : ''}</p>
-    ${(() => {
+    ${ag?.capacite?.programme ? `<div class="huge">${esc(ag.capacite.programme)}</div><div class="hint" style="margin-top:2px">Capacité vérifiée par l'agent IA (${esc(ag.capacite.base || '')})${ag.capacite.detail ? ' : ' + esc(ag.capacite.detail) : ''}</div>` : (() => {
       const nomZ = `${/^zone/i.test(z?.libelle || '') ? '' : 'Zone '}${z?.libelle || ''}`;
       const psmv = S.constats.some(c => c.psmv), occ = S.constats.some(c => c.occupe), defRegles = S.constats.some(c => c.fiabilite && c.gravite !== 'info');
       if (S.bloque) return `<div class="huge">${esc(nomZ)} : ${z.typezone === 'AUs' ? 'urbanisable plus tard' : 'non constructible'}</div><div class="hint" style="margin-top:2px">${z.cc ? 'Secteur non constructible de la carte communale' : `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'}`} : construction neuve en principe interdite${z.typezone === 'AUs' ? " tant que le PLU n'a pas ouvert la zone" : ''}.${z.partParcelle && z.partParcelle < 0.98 ? ` Cette zone couvre ${fmt(100 * z.partParcelle)} % du terrain (${fmt(z.aireParcelle)} m²).` : ''}${S.oap?.logements ? ` Si la zone s'ouvre, l'OAP fixe le programme : environ ${S.oap.logements} logements${S.oap.typologie === 'individuel' ? ' individuels' : S.oap.typologie === 'collectif' ? ' collectifs' : ''}.` : z.typezone === 'AUs' ? ' Les règles de gabarit seront écrites à l\'ouverture de la zone : aucun volume ne peut être calculé aujourd\'hui.' : s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}${S.oap?.densite && S.oap?.logements ? ` Densité de l'OAP : ${fmt(S.oap.densite, 1)} logements/ha.` : ''}</div>`;
@@ -693,7 +744,7 @@ function vSynthese() {
     <dt>Zone</dt><dd>${z ? `${esc(z.libelle)} (${esc(S.gpu.docs[0]?.du_type || '')})` : S.gpu.rnu ? 'RNU' : '—'}</dd>
     ${s ? `<dt>Emprise au sol</dt><dd>${fmt(s.emprise)} m² (${fmt(100 * s.emprise / S.parcelArea)} %)</dd>` : ''}
     ${S.ter ? `<dt>Relief</dt><dd>pente ${fmt(S.ter.pente, 1)} %, l'eau va vers ${esc(S.ter.sensEauTexte)}</dd>` : ''}
-    ${S.bilan ? `<dt>Prix max du terrain</dt><dd>${bilanTxt(S.bilan)}</dd>` : ''}
+    ${S.bilanAgent ? `<dt>Prix max du terrain</dt><dd>${bilanTxt(S.bilanAgent)} <span class="hint">sur le programme vérifié${S.bloque ? ', si la zone s\'ouvre' : ''}</span></dd>` : S.bilan ? `<dt>Prix max du terrain</dt><dd>${bilanTxt(S.bilan)}</dd>` : ''}
     <dt>Règles</dt><dd>${esc(rulesBadge())}</dd></dl>
   </div>
   <div class="card"><h2>Synthèse</h2><p style="margin:0">${esc(syn.synthese)}</p></div>
@@ -765,7 +816,8 @@ function vRegles() {
   const d = S.gpu.details, z = S.zone?.properties;
   const links = Object.entries(d?.writingMaterials || {}).filter(([n]) => /reglement|oap/i.test(n)).slice(0, 6).map(([n, u]) => /^https:\/\//.test(u) ? `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a></li>` : '').join('');
   const busy = ['pdf', 'ia'].includes(S.rulesState);
-  return `
+  const RA = S.reglesAgent || [];
+  return `${bandeauAgent(RA.length ? `<p class="hint" style="margin:0 0 4px">Règles relues à la source par l'agent et reprises dans les calculs :</p><ul class="l">${RA.map(x => `<li><b>${esc(x.nom)}</b> : ${x.apres == null ? 'non réglementé' : esc(fmt(x.apres, 1))}${x.avant !== x.apres && x.avant != null ? ` <span class="hint">(le site avait ${esc(fmt(x.avant, 1))})</span>` : ''} <span class="hint">${lien(x.source)}</span></li>`).join('')}</ul>` : `<p class="hint" style="margin:0">L'agent n'a corrigé aucune règle chiffrée. Ses vérifications sont dans l'onglet Synthèse.</p>`)}
   <div class="card"><h2>Document d'urbanisme</h2>
     ${S.gpu.docs.length ? `<div class="big">${esc(S.gpu.docs[0].du_type)} ${d?.effectiveStatus === 'EN_VIGUEUR' ? '<span class="tag">En vigueur</span>' : ''}</div>
     <p style="margin:4px 0 8px">${esc(d?.title || S.gpu.docs[0].grid_title)}</p>
@@ -791,7 +843,8 @@ function vContraintes() {
   const groups = {};
   for (const c of S.constats) (groups[c.domaine] ||= []).push(c);
   const r = S.risques;
-  return `
+  const ret = S.constatsRetires || [], aj = S.constats.filter(c => c.agent);
+  return `${bandeauAgent(`<p style="margin:0;font-size:14px">${aj.length ? `${aj.length} point(s) ajouté(s) par l'agent (marqués « Agent IA »). ` : ''}${ret.length ? `${ret.length} point(s) retiré(s) car faux ou sans objet : ${ret.map(c => esc(c.titre)).join(' ; ')}.` : 'Aucun point du site n\'a été jugé faux.'}</p>`)}
   ${Object.entries(groups).map(([d, l]) => `<div class="card"><h2>${esc(d)}</h2>${l.map(fItem).join('')}</div>`).join('')}
   ${vTrous()}
   ${vWeb()}
@@ -838,9 +891,9 @@ function vPermis() {
 }
 
 function vImplantation() {
-  if (!S.picks.length) return `<div class="card"><p>Aucune implantation possible avec les règles retenues : la zone constructible au sol est trop petite après les reculs. Vérifiez les reculs dans l'onglet Règles.</p></div>`;
-  const s = S.picks[S.selIdx], P = S.partiIA || S.parti;
-  return `
+  if (!S.picks.length) return `${bandeauAgent(S.agent?.resultat?.capacite?.programme ? `<p style="margin:0;font-size:14px"><b>Programme retenu : ${esc(S.agent.resultat.capacite.programme)}</b></p>` : '')}<div class="card"><p>Aucune implantation possible avec les règles retenues : la zone constructible au sol est trop petite après les reculs. Vérifiez les reculs dans l'onglet Règles.</p></div>`;
+  const s = S.picks[S.selIdx], P = S.partiIA || S.parti, cap = S.agent?.resultat?.capacite;
+  return `${bandeauAgent(`${cap?.programme ? `<p style="margin:0;font-size:14px"><b>Programme retenu : ${esc(cap.programme)}</b> <span class="hint">(${esc(cap.base || '')}${cap.detail ? ' : ' + esc(cap.detail) : ''})</span></p>` : ''}<p class="hint" style="margin:4px 0 0">Les scénarios ci-dessous sont des enveloppes géométriques recalculées avec les règles vérifiées. ${S.bloque ? 'La zone n\'est pas constructible aujourd\'hui : ces volumes sont théoriques.' : 'Le programme retenu par l\'agent prime.'}</p>`)}
   ${P?.decisions?.length ? `<div class="card"><h2>Parti d'aménagement <span class="tag">${P.source === 'claude' ? 'Raisonnement Claude' : 'Raisonnement par règles'}</span></h2>
     <p style="margin:0 0 8px;font-size:14px"><b>${esc(P.phrase_cle)}</b></p>
     <ul class="l">${P.decisions.map(x => `<li><b>${esc(x.theme)}</b> : ${esc(x.decision)} <span class="hint">${esc(x.parce_que)}</span></li>`).join('')}</ul>
@@ -870,7 +923,9 @@ const BILAN_FIELDS = [['prixNeufM2', 'Prix de vente neuf (€/m² habitable)'], 
 function vBilan() {
   const b = S.bilan, d = S.dvf;
   const mk = D.horsDVF(S.parcel.properties.code_dep) ? "DVF ne couvre pas ce département (Alsace-Moselle, livre foncier, ou Mayotte) : saisissez un prix de vente ci-dessous." : !d ? 'Prix DVF indisponible (service injoignable) : saisissez un prix de vente ci-dessous.' : d.appartements ? `Appartements anciens : médiane ${fmt(d.appartements.median)} €/m² (${d.appartements.n} ventes, ${fmt(d.appartements.p25)} à ${fmt(d.appartements.p75)})` : `Moins de 10 ventes d'appartements autour${d?.peuDeVentes ? ` (${d.peuDeVentes})` : ''} : pas de prix de référence fiable, saisissez-en un ci-dessous.`;
-  return `
+  const BA = S.bilanAgent;
+  return `${bandeauAgent(BA ? `<p style="margin:0 0 6px;font-size:14px">Bilan refait sur le programme retenu par l'agent : <b>${BA.programme.logements ? `${fmt(BA.programme.logements)} logements` : ''}${BA.programme.typologie ? ` (${esc(BA.programme.typologie)})` : ''}, ${fmt(BA.sdpAgent)} m² de plancher</b>${S.bloque ? ', si la zone s\'ouvre' : ''}. <span class="hint">${lien(BA.programme.source || '')}</span></p>
+    <table class="b"><tr><td>Prix de vente (${esc(BA.prixSource)})</td><td>${fmt(BA.prixNeuf)} €/m²</td></tr><tr><td>Chiffre d'affaires HT</td><td>${fmt(BA.caHT / 1000)} k€</td></tr><tr><td>− Marge, construction, VRD, honoraires, taxes, frais</td><td>${fmt((BA.caHT - BA.charge) / 1000)} k€</td></tr><tr class="tot"><td>Prix maximum du terrain (hors frais)</td><td>${BA.alerte === 'non-rentable' ? 'non rentable à ce prix' : fmt(BA.prixTerrain / 1000) + ' k€'}</td></tr></table>` : `<p class="hint" style="margin:0">L'agent n'a pas fixé de programme : le bilan ci-dessous suit le scénario affiché, avec les règles qu'il a vérifiées.${S.bilanP.prixNeufSource ? ' Prix de vente vérifié par l\'agent.' : ''}</p>`)}
   <div class="card"><h2>Marché (DVF, ventes depuis ${d?.depuis || '—'} à moins de ${d?.rayon > 600 ? fmt(d.rayon / 1000, 1) + ' km' : '600 m'})</h2>${d?.rayon > 600 ? `<p class="hint" style="margin:0 0 6px">Trop peu de ventes à 600 m : la recherche a été élargie à ${fmt(d.rayon / 1000, 1)} km. Le prix reflète le secteur, pas la rue.</p>` : ''}<p style="margin:0;font-size:14px">${esc(mk)}${d?.appartementsNeufs ? `<br>Ventes en VEFA (neuf) : médiane ${fmt(d.appartementsNeufs.median)} €/m² (${d.appartementsNeufs.n} ventes)` : ''}${d?.maisons ? `<br>Maisons : médiane ${fmt(d.maisons.median)} €/m² (${d.maisons.n} ventes)` : ''}</p></div>
   ${b ? `<div class="card"><h2>Compte à rebours promoteur · scénario « ${esc(S.picks[S.selIdx].label)} »</h2>
     <table class="b">
@@ -906,7 +961,7 @@ function vRapport() {
 
 function bind() {
   out.querySelectorAll('[data-rule]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S.rules[i.dataset.rule] = v; S.rules[i.dataset.rule + 'Source'] = 'Saisi à la main'; S.synthAI = null; S.partiIA = null; S.selManuel = false; recompute(); } });
-  out.querySelectorAll('[data-bilan]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); S.bilanP[i.dataset.bilan] = isNaN(v) ? undefined : v; recompute(); });
+  out.querySelectorAll('[data-bilan]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); S.bilanP[i.dataset.bilan] = isNaN(v) ? undefined : v; if (i.dataset.bilan === 'prixNeufM2') delete S.bilanP.prixNeufSource; recompute(); });
   out.querySelectorAll('[data-scen]').forEach(b => b.onclick = () => { S.selIdx = +b.dataset.scen; S.selManuel = true; recompute(); });
   $('#btnRead')?.addEventListener('click', () => readReglement(false).then(() => {}));
   $('#btnAjout')?.addEventListener('click', () => {
@@ -940,3 +995,5 @@ function bind() {
   });
   if (h) h.addEventListener('dblclick', () => { document.body.style.removeProperty('--panneau'); try { localStorage.removeItem('plu_panneau'); } catch {} map.resize(); });
 }
+// Outil de test (?debug) : accès à l'état pour vérifier l'application des corrections de l'agent
+if (/[?&]debug\b/.test(location.search)) window.__plu = { get S() { return S; }, appliquerAgent, render, onglet: t => { tab = t; render(); } };

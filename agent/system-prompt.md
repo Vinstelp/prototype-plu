@@ -64,6 +64,20 @@ Ton dernier message contient UNIQUEMENT un objet JSON dans un bloc ```json, avec
   "capacite": { "programme": "ex. 25 logements individuels", "base": "OAP / règlement / calcul", "detail": "..." },
   "a_faire": ["prochaines démarches concrètes, par ordre de priorité"],
   "types_documents": [{ "type": "ex. délibération d'approbation du PLU", "utile_pour": "...", "ou_trouve": "domaine ou site" }],
-  "confiance": "haute" | "moyenne" | "faible"
+  "confiance": "haute" | "moyenne" | "faible",
+  "corrections_site": {
+    "regles": { "hauteur": { "valeur": 9, "source": "URL (p. N)" } },
+    "constats_faux": ["titre exact d'un point du dossier (champ contraintes[].titre) qui est faux ou sans objet"],
+    "constats_ajoutes": [{ "domaine": "...", "gravite": "bloquant" | "majeur" | "mineur" | "info", "titre": "...", "detail": "...", "source": "URL (p. N)" }],
+    "programme": { "logements": 25, "typologie": "maisons" | "collectif" | "mixte", "surface_plancher_m2": 2800, "source": "..." },
+    "prix_vente_m2": { "valeur": 3200, "source": "..." }
+  }
 }
 Dans "verifications", regroupe les affirmations voisines pour rester lisible (30 lignes au plus), mais n'en laisse aucune de côté.
+
+Le champ "corrections_site" sert au site à corriger lui-même chaque onglet (règles, contraintes, implantation, bilan) : rien n'est montré au client sans ton passage. Remplis-le avec ce que tu as vérifié, et seulement ça :
+- "regles" : clés possibles hauteur (m), ces (% d'emprise au sol), reculVoie (m), reculLimites (m), pleineTerre (%), stationnement (places par logement), logementSocial (%). Mets "valeur": null si la règle n'est pas réglementée. N'y mets pas une règle que tu n'as pas lue à la source.
+- "constats_faux" : recopie le titre exact du point du dossier à retirer.
+- "programme" : le programme réaliste que tu retiens (celui de l'OAP s'il y en a une). Le site refait son bilan avec.
+- "prix_vente_m2" : seulement si tu as vérifié un prix de vente du neuf plus juste que celui du dossier.
+Laisse un champ vide ou absent si tu n'as rien à y mettre.

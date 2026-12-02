@@ -1,10 +1,10 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796244359';
-import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796244359';
-import { lectureBilans } from './analysis.js?v=1796244359';
-import { axeTexte } from './parti.js?v=1796244359';
+import { SOURCES, refTexte } from './data.js?v=1796244670';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796244670';
+import { lectureBilans } from './analysis.js?v=1796244670';
+import { axeTexte } from './parti.js?v=1796244670';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -206,6 +206,7 @@ export function reportHTML(S, level, img, h) {
     html += page('Vérification par l\'agent IA', `
     <div class="rp-cle"><b>${esc(ag.verdict || '')}${ag.verdict_change ? ' (verdict corrigé par l\'agent)' : ''}</b>, confiance ${esc(ag.confiance || '?')}. ${esc(ag.resume || '')}</div>
     ${ag.capacite?.programme ? `<p><b>Capacité retenue :</b> ${esc(ag.capacite.programme)} <span class="src">${esc(ag.capacite.base || '')}${ag.capacite.detail ? ' : ' + esc(ag.capacite.detail) : ''}</span></p>` : ''}
+    ${S.bilanAgent ? (BA => `<h3>Bilan sur le programme vérifié${S.bloque ? ' (si la zone s\'ouvre)' : ''}</h3><table class="rp-t2"><tr><td>Programme</td><td>${BA.programme.logements ? fmt(BA.programme.logements) + ' logements, ' : ''}${fmt(BA.sdpAgent)} m² de plancher</td></tr><tr><td>Prix de vente (${esc(BA.prixSource)})</td><td>${fmt(BA.prixNeuf)} €/m²</td></tr><tr><td>Chiffre d'affaires HT</td><td>${fmt(BA.caHT / 1000)} k€</td></tr><tr><td><b>Prix maximum du terrain</b></td><td><b>${BA.alerte === 'non-rentable' ? 'non rentable' : fmt(BA.prixTerrain / 1000) + ' k€'}</b></td></tr></table>`)(S.bilanAgent) : ''}
     ${ag.corrections?.length ? `<h3>Ce que l'agent a corrigé</h3><table class="rp-t2"><tr><th>Donnée</th><th>Le site disait</th><th>Vérifié</th></tr>${ag.corrections.map(c => `<tr><td>${esc(c.donnee)}</td><td>${esc(c.valeur_site)}</td><td><b>${esc(c.valeur_verifiee)}</b> <span class="src">${lienS(c.source)}</span></td></tr>`).join('')}</table>` : '<p>Aucune donnée du dossier n\'a dû être corrigée.</p>'}
     ${ag.ajouts?.length ? `<h3>Ce que l'agent a trouvé en plus</h3><ul>${ag.ajouts.map(c => `<li><b>${esc(c.sujet)}</b> : ${esc(c.constat)} ${esc(c.consequence || '')} <span class="src">${lienS(c.source)}</span></li>`).join('')}</ul>` : ''}
     ${ag.a_faire?.length ? `<h3>Prochaines démarches</h3><ol>${ag.a_faire.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
