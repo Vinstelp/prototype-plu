@@ -1,6 +1,6 @@
 // Planche de synthèse d'une page (paysage) : plan des contraintes, enveloppe 3D, scénarios, vigilance.
 // Tout est dessiné en SVG à partir des géométries, pour s'imprimer net sans dépendre de la carte.
-import { localFrame } from './geo.js?v=1796197151';
+import { localFrame } from './geo.js?v=1796197225';
 
 const C = { bleu: '#0e4c6e', ciel: '#9fd3ef', vert: '#7cbf7a', orange: '#e0752d', gris: '#8d939b', grisC: '#c9cdd2', eau: '#1f6fd1', rouge: '#c8371e' };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -147,7 +147,7 @@ export function plancheHTML(S) {
   const sc = choix.map(({ s, i: j }, i) => ({ t: `${'ABC'[i]} · ${s.label}${j === ri ? ' (retenu)' : ''}`, sous: `${fmt(s.sdp)} m² de plancher, ${s.niveaux} niv., ${s.nbBlocs} bât.`, svg: axo(S, s.etages, 210, 120, { small: true }) }));
   if (ex?.emprise > 0 && sc.length < 3) sc.push({ t: `${'ABC'[sc.length]} · Conserver l'existant`, sous: `≈ ${fmt(ex.sdp)} m² existants${ex.logements ? `, ${ex.logements} logts` : ''}, réhabilitation ou surélévation`, svg: axo(S, [], 210, 120, { small: true, existant: true }) });
   if (!sc.length) sc.push({ t: 'Aucun volume neuf', sous: 'Les règles retenues ne laissent pas de place : voir les points de vigilance', svg: axo(S, [], 210, 120, { small: true, existant: true }) });
-  const vig = [...S.constats.filter(c => c.gravite === 'bloquant' || c.gravite === 'majeur'), ...S.constats.filter(c => c.gravite === 'mineur')].slice(0, 5);
+  const vig = [...S.constats.filter(c => c.gravite === 'bloquant' || c.gravite === 'majeur'), ...S.constats.filter(c => c.gravite === 'mineur')].slice(0, 4);
   const doutes = (S.relIA?.doutes || S.controles || []).filter(x => x.gravite !== 'faible').slice(0, 3);
   // ce que le client doit nous transmettre, déduit des manques
   const tr = [];

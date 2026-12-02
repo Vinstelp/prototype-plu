@@ -91,3 +91,9 @@
   .planche { break-after: page; }
   .rp-page:first-child { break-before: auto; }
 }
+
+/* Hauteurs fixes pour tenir sur une page paysage (les dessins gardent leurs proportions) */
+.planche .pl-box > svg { height: 50mm; }
+.planche .pl-sc3 svg { height: 18mm; }
+.planche .pl-ctx ul { line-height: 1.3; }
+.planche .pl-v li, .planche .pl-tr li { font-size: 7.9pt; margin-bottom: 1pt; line-height: 1.3; }
