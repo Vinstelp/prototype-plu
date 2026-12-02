@@ -221,7 +221,7 @@ export default {
       });
       const cle = `log:${new Date().toISOString()}:${s.id}`;
       await env.LOGS.put(`sess:${s.id}`, cle);
-      await env.LOGS.put(cle, JSON.stringify({ type: 'agent', session: s.id, debut: new Date().toISOString(), agent_version: cfg.version, variante: VARIANTES[variante] ? variante : 'opus (défaut)', statut: 'en cours', resume: resume || null, dossier }));
+      await env.LOGS.put(cle, JSON.stringify({ type: 'agent', session: s.id, debut: new Date().toISOString(), agent_version: cfg.version, variante: VARIANTES[variante] ? variante : 'opus (défaut)', budget_usd: +cents / 100, statut: 'en cours', resume: resume || null, dossier }));
       return json({ session: s.id, budget_usd: +cents / 100, variante: VARIANTES[variante] ? variante : null });
     }
 
@@ -266,6 +266,18 @@ export default {
       let cout = usage?.list_cost ? +usage.list_cost.amount / 100 : null;
       // Le coût fait foi sur l'objet session (l'événement session.usage peut manquer dans la liste)
       if (fini && cout == null) { try { const so = await claude(env, `/v1/sessions/${session}`); if (so.usage?.list_cost) cout = +so.usage.list_cost.amount / 100; } catch {} }
+      // Plafond proche : on demande à l'agent de conclure tout de suite, sinon il est coupé sans rendre de réponse
+      if (!fini) {
+        try {
+          if (cout == null) { const so = await claude(env, `/v1/sessions/${session}`); if (so.usage?.list_cost) cout = +so.usage.list_cost.amount / 100; }
+          const log = JSON.parse(await env.LOGS.get(cle) || '{}');
+          const plafond = log.budget_usd || 3;
+          if (cout != null && cout >= 0.7 * plafond && !log.conclure) {
+            await claude(env, `/v1/sessions/${session}/events`, { method: 'POST', corps: { events: [{ type: 'user.message', content: [{ type: 'text', text: `Le budget de cette vérification est presque épuisé (${cout.toFixed(2)} $ sur ${plafond} $). Arrête les recherches et les sous-agents. Rends maintenant ta réponse finale, au format JSON demandé, avec ce que tu as vérifié ; marque le reste « non vérifiable ».` }] }] } });
+            log.conclure = new Date().toISOString(); await env.LOGS.put(cle, JSON.stringify(log));
+          }
+        } catch {}
+      }
       if (fini) {
         const log = JSON.parse(await env.LOGS.get(cle) || '{}');
         if (log.statut !== 'en cours' && log.cout_usd == null && cout != null) { log.cout_usd = cout; await env.LOGS.put(cle, JSON.stringify(log)); }

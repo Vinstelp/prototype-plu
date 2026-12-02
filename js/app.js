@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796244670';
-import * as Geo from './geo.js?v=1796244670';
-import * as R from './rules.js?v=1796244670';
-import * as A from './analysis.js?v=1796244670';
-import * as RL from './relecture.js?v=1796244670';
-import { reportHTML, tableauBilans } from './report.js?v=1796244670';
-import * as PA from './parti.js?v=1796244670';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796244670';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796244670';
+import * as D from './data.js?v=1796244717';
+import * as Geo from './geo.js?v=1796244717';
+import * as R from './rules.js?v=1796244717';
+import * as A from './analysis.js?v=1796244717';
+import * as RL from './relecture.js?v=1796244717';
+import { reportHTML, tableauBilans } from './report.js?v=1796244717';
+import * as PA from './parti.js?v=1796244717';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796244717';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796244717';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -442,7 +442,7 @@ function bilanAgent(r, parDefaut) {
   try { const b = A.bilan(sdp, r, S.dvf, S.idf, { ...S.bilanP, parcelArea: S.parcelArea, reglesParDefaut: parDefaut && !S.reglesAgent?.length, typo: mais ? 'maisons' : 'collectif', nbLots: mais && pg.logements > 0 ? pg.logements : null }); return b && { ...b, programme: pg, sdpAgent: sdp }; }
   catch (e) { console.warn(e); return null; }
 }
-const bandeauAgent = html => S.agent?.resultat ? `<div class="card" style="border-left:4px solid var(--ok,#2e7d32)"><h2 style="margin-bottom:4px">Vérifié par l'agent IA <span class="tag">confiance ${esc(S.agent.resultat.confiance || '?')}</span></h2>${html}</div>` : '';
+const bandeauAgent = html => S.avecAgent && S.agent && !S.agent.resultat ? `<div class="card"><p class="err" style="margin:0">L'agent IA n'a pas pu conclure sa vérification${S.agent.erreur ? ` (${esc(S.agent.erreur)})` : S.agent.statut ? ` (${esc(S.agent.statut)})` : ''} : ce qui suit n'a pas été vérifié et ne doit pas être transmis tel quel.</p></div>` : S.agent?.resultat ? `<div class="card" style="border-left:4px solid var(--ok,#2e7d32)"><h2 style="margin-bottom:4px">Vérifié par l'agent IA <span class="tag">confiance ${esc(S.agent.resultat.confiance || '?')}</span></h2>${html}</div>` : '';
 
 async function readReglement(force) {
   const id = runId;
@@ -723,7 +723,7 @@ function vSynthese() {
   const syn = ag?.verdict ? { ...(S.synthAI || S.synth), verdict: ag.verdict, synthese: ag.resume || (S.synthAI || S.synth).synthese } : (S.synthAI || S.synth);
   const ai = ag?.verdict ? `<span class="tag">Vérifié par l'agent IA${ag.verdict_change ? ' · verdict corrigé' : ''}</span>` : S.synthAI ? '<span class="tag">Analyse Claude</span>' : S.aiState === 'en-cours' ? '<span class="tag">Claude analyse…</span>' : '<span class="tag">Synthèse automatique</span>';
   return `
-  <div class="card"><h2>${(S.membres?.length || 1) > 1 ? `${S.membres.length} parcelles` : 'Parcelle'} ${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}${S.label ? ` · ${esc(S.label)}` : ''}</h2>
+  ${S.agent?.resultat ? '' : bandeauAgent('')}<div class="card"><h2>${(S.membres?.length || 1) > 1 ? `${S.membres.length} parcelles` : 'Parcelle'} ${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}${S.label ? ` · ${esc(S.label)}` : ''}</h2>
     ${S.adresseDoute?.length ? `<p class="err" style="margin:0 0 6px">Adresse à confirmer : ${esc(S.adresseDoute.join(', '))}. Cliquez sur la bonne parcelle si ce n'est pas elle.</p>` : S.approx ? `<p class="hint" style="margin:0 0 6px">Adresse sans numéro : la parcelle la plus proche du point de la rue a été retenue. Cliquez sur la bonne parcelle si ce n'est pas elle.</p>` : ''}
     <p class="hint" style="margin:0 0 8px">${S.ajout ? '<b>Cliquez sur la carte</b> sur une parcelle pour l\'ajouter (ou la retirer). ' : ''}<button class="ghost" id="btnAjout">${S.ajout ? 'Terminer la sélection' : 'Ajouter ou retirer des parcelles voisines'}</button>${(S.membres?.length || 1) > 1 ? ` Terrain de ${fmt(S.parcelArea)} m² au total.` : ''}</p>
     ${ag?.capacite?.programme ? `<div class="huge">${esc(ag.capacite.programme)}</div><div class="hint" style="margin-top:2px">Capacité vérifiée par l'agent IA (${esc(ag.capacite.base || '')})${ag.capacite.detail ? ' : ' + esc(ag.capacite.detail) : ''}</div>` : (() => {
@@ -950,7 +950,7 @@ function vBilan() {
 }
 
 function vRapport() {
-  return `<div class="card"><h2>Rapport de faisabilité</h2>
+  return `${bandeauAgent("")}<div class="card"><h2>Rapport de faisabilité</h2>
     <p style="margin:0 0 10px;font-size:14px">Le rapport complet : note de synthèse pour le client, planche dessinée, avis et parti d'aménagement, volumétrie et scénarios, règles et contraintes avec parades, bilan promoteur de chaque scénario, ${S.agent?.resultat ? 'vérification par l\'agent IA, ' : ''}relecture et sources.</p>
     <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:8px">
       <button id="btnPrint">Imprimer / PDF</button><button id="btnApercu" class="ghost">Aperçu</button>
