@@ -33,6 +33,21 @@ export async function geocode(q, limit = 5) {
 const norm = x => (x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const TYPE_VOIE = { rue: 'rue', r: 'rue', avenue: 'avenue', av: 'avenue', ave: 'avenue', boulevard: 'boulevard', bd: 'boulevard', bld: 'boulevard', place: 'place', pl: 'place', chemin: 'chemin', ch: 'chemin', route: 'route', rte: 'route', impasse: 'impasse', imp: 'impasse', allee: 'allee', cours: 'cours', quai: 'quai', square: 'square', passage: 'passage', faubourg: 'faubourg', fg: 'faubourg', esplanade: 'esplanade', promenade: 'promenade', ruelle: 'ruelle', traverse: 'traverse', montee: 'montee', sentier: 'sentier', voie: 'voie', residence: 'residence', lotissement: 'lotissement', hameau: 'hameau', lieu: 'lieu', cite: 'cite', parvis: 'parvis', rond: 'rond' };
 const typeVoie = t => { for (const w of norm(t).split(' ')) if (TYPE_VOIE[w]) return TYPE_VOIE[w]; return null; };
+const MOTS_VIDES = new Set(['le', 'la', 'les', 'de', 'du', 'des', 'l', 'd', 'a', 'au', 'aux', 'et', 'en', 'sur', 'sous', 'bis', 'ter', 'lieu', 'dit']);
+const ABREV = { st: 'saint', ste: 'sainte', gal: 'general', gen: 'general', mal: 'marechal', pdt: 'president', dr: 'docteur', pr: 'professeur', n: 'notre', d: 'dame' };
+function nomEcart(q, p) {
+  const trouve = p.street || (p.type !== 'municipality' ? p.name : '') || '';
+  if (!trouve) return null;
+  let tape = q.replace(/\b\d{5}\b.*$/, ''); // ce qui précède le code postal
+  if (tape.includes(',')) tape = tape.split(',')[0];
+  const ville = new Set(norm(p.city).split(' '));
+  const mots = norm(tape).split(' ').map(w => ABREV[w] || w).filter(w => w.length >= 3 && !/^\d/.test(w) && !MOTS_VIDES.has(w) && !TYPE_VOIE[w] && !ville.has(w));
+  if (!mots.length) return null;
+  const nt = norm(trouve).split(' ').map(w => ABREV[w] || w);
+  const ok = mots.filter(w => nt.some(x => x === w || (w.length >= 5 && x.length >= 5 && (x.startsWith(w.slice(0, 5)) || w.startsWith(x.slice(0, 5))))));
+  if (ok.length >= Math.ceil(mots.length / 2)) return null;
+  return `« ${trouve} » trouvé au lieu de « ${tape.replace(/^\s*\d+\s*(?:bis|ter)?\s*/i, '').trim()} »`;
+}
 export function confianceAdresse(q, f) {
   const p = f.properties, nq = norm(q), raisons = [];
   if (p.type === 'municipality') return { commune: true, raisons: ['seulement une commune'] };
@@ -45,6 +60,9 @@ export function confianceAdresse(q, f) {
   }
   const tq = typeVoie(q.replace(/\d{5}.*/, '')), tr = typeVoie(p.street || p.name || '');
   if (tq && tr && tq !== tr) raisons.push(`« ${tr} » trouvée au lieu de « ${tq} »`);
+  // Nom de voie ou de lieu-dit : « Le Bourg » qui tombe sur « Prat Boulet », « Grande Rue » sur « Rue du Cadran »
+  const ecart = nomEcart(q, p);
+  if (ecart) raisons.push(ecart);
   const numTape = /^\s*\d+/.test(q);
   if (p.type === 'street' || p.type === 'locality') raisons.push(numTape ? 'numéro introuvable : seulement la voie' : 'adresse sans numéro : point au milieu de la voie');
   return { commune: false, raisons, sur: raisons.length === 0 || (raisons.length === 1 && /sans numéro/.test(raisons[0])) };
@@ -115,14 +133,24 @@ export async function gpuAll(parcel, pt) {
   // Commune : RNU, littorale (loi Littoral)
   let rnu = null, littoral = false;
   try { const m = (await getJSON(`https://apicarto.ign.fr/api/gpu/municipality?insee=${parcel.properties.code_insee}`)).features?.[0]?.properties || {}; rnu = docs.length ? false : m.is_rnu; littoral = !!m.is_coastline; } catch {}
+  // Rien au point mais la commune n'est pas au RNU : on cherche son document par code INSEE
+  // (document en vigueur dont le zonage ne couvre pas la parcelle, ou pas encore découpé)
+  let docCommune = null;
+  if (!docs.length && rnu === false) {
+    try {
+      const l = await getJSON(`https://www.geoportail-urbanisme.gouv.fr/api/document?grid=${parcel.properties.code_insee}`);
+      const d = (Array.isArray(l) ? l : []).filter(x => x.effectiveStatus === 'EN_VIGUEUR' && !/deleted/.test(x.status || '')).sort((a, b) => (b.publicationDate || '').split(' ')[0].split('/').reverse().join('').localeCompare((a.publicationDate || '').split(' ')[0].split('/').reverse().join('')))[0];
+      if (d) { docCommune = { id: d.id, nom: d.originalName, type: d.type, publication: (d.publicationDate || '').split(' ')[0] }; try { details = await getJSON(`https://www.geoportail-urbanisme.gouv.fr/api/document/${d.id}/details`); } catch {} }
+    } catch {}
+  }
   // Carte communale : pas de zones mais des secteurs constructibles (01) ou non (02), et le RNU s'applique
   const cc = docs[0]?.du_type === 'CC';
   const secteurs = feats(scc);
   const secteurPt = secteurs.find(f => { try { return turf.booleanPointInPolygon(pt, f); } catch { return false; } }) || secteurs.find(f => f.properties.typesect === '01') || secteurs[0] || null;
   for (const f of [...feats(supS), ...feats(supL), ...feats(supP)]) f.properties.nomsuplitt = fixEnc(f.properties.nomsuplitt);
   return {
-    docs, details, rnu, littoral, cc, secteurs,
-    zone: feats(zone)[0] || (cc && secteurPt ? { ...secteurPt, properties: { ...secteurPt.properties, typezone: secteurPt.properties.typesect === '01' ? 'U' : secteurPt.properties.typesect === '02' ? 'N' : 'AUs', cc: true } } : null),
+    docs, details, rnu, littoral, cc, secteurs, docCommune,
+    zone: feats(zone)[0] || (cc && secteurPt ? { ...secteurPt, properties: { ...secteurPt.properties, typezone: ['01', '03'].includes(secteurPt.properties.typesect) ? 'U' : 'N', cc: true } } : null),
     prescriptions: [...feats(psurf), ...feats(plin), ...feats(ppct)],
     infos: feats(info),
     sup: [...feats(supS), ...feats(supL), ...feats(supP)],
@@ -220,6 +248,35 @@ export async function batiExistant(parcel) {
     niveauxMax: Math.max(...out.map(b => b.niveaux)), hauteurMax: Math.max(...out.map(b => b.hauteur || 0)),
     usages: [...new Set(out.map(b => b.usage).filter(Boolean))],
   };
+}
+
+// ---------- Densité du bâti autour de la parcelle (BD TOPO) ----------
+// Sert au RNU (parties actuellement urbanisées), à la loi Littoral (village ou hameau) et à la loi Montagne (continuité)
+export async function densiteBati(parcel) {
+  const b = turf.bbox(turf.buffer(parcel, 0.2, { units: 'kilometers' }));
+  const fc = await getJSON(`https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&OUTPUTFORMAT=application/json&COUNT=3000&SRSNAME=EPSG:4326&BBOX=${b.join(',')},urn:ogc:def:crs:OGC:1.3:CRS84`);
+  const ring = turf.polygonToLine(parcel); const rings = ring.type === 'FeatureCollection' ? ring.features : [ring];
+  const n = { n50: 0, n100: 0, n200: 0, sur: 0, complet: (fc.features || []).length < 3000 };
+  for (const f of fc.features || []) {
+    let a = 0; try { a = turf.area(f); } catch {}
+    if (a < 20) continue; // abris, annexes
+    let dedans = false; try { dedans = turf.booleanIntersects(parcel, f); } catch {}
+    if (dedans) { n.sur++; continue; }
+    const c = turf.centroid(f); const d = Math.min(...rings.map(r => turf.pointToLineDistance(c, r, { units: 'meters' })));
+    if (d <= 50) n.n50++; if (d <= 100) n.n100++; if (d <= 200) n.n200++;
+  }
+  return n;
+}
+
+// ---------- Protections naturelles (API Carto nature, INPN) ----------
+export async function nature(parcel) {
+  const g = parcel.geometry;
+  const k = ['pn', 'pnr', 'natura-habitat', 'natura-oiseaux', 'znieff1', 'znieff2', 'rnn', 'rnr'];
+  const r = await Promise.allSettled(k.map(x => apicarto(`nature/${x}`, g)));
+  const out = {};
+  k.forEach((x, i) => { out[x] = r[i].status === 'fulfilled' ? (r[i].value.features || []).map(f => ({ nom: fixEnc(f.properties.nom || f.properties.sitename || f.properties.nom_site || ''), url: f.properties.url || '', code: f.properties.sitecode || f.properties.id_mnhn || '' })) : null; });
+  out.erreurs = k.filter((x, i) => r[i].status === 'rejected');
+  return out;
 }
 
 // ---------- Voisinage particulier : cimetières (BD TOPO), à 150 m ----------

@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796210835';
-import * as Geo from './geo.js?v=1796210835';
-import * as R from './rules.js?v=1796210835';
-import * as A from './analysis.js?v=1796210835';
-import * as RL from './relecture.js?v=1796210835';
-import { reportHTML } from './report.js?v=1796210835';
-import * as PA from './parti.js?v=1796210835';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796210835';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796210835';
+import * as D from './data.js?v=1796225356';
+import * as Geo from './geo.js?v=1796225356';
+import * as R from './rules.js?v=1796225356';
+import * as A from './analysis.js?v=1796225356';
+import * as RL from './relecture.js?v=1796225356';
+import { reportHTML } from './report.js?v=1796225356';
+import * as PA from './parti.js?v=1796225356';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796225356';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796225356';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -204,10 +204,10 @@ async function run(parcel, label, membres) {
   S.labelP = labelP.catch(() => null);
   lancerWeb(id);
   labelP.then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
-  const [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr, large, etu] = await Promise.allSettled([
+  const [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr, large, etu, dens, nat] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
     D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat), D.batiExistant(parcel), D.cimetieres(parcel), D.patrimoineProche(parcel),
-    D.reliefLarge(lon, lat), D.etudes(parcel.properties.nom_com),
+    D.reliefLarge(lon, lat), D.etudes(parcel.properties.nom_com), D.densiteBati(parcel), D.nature(parcel),
   ]);
   if (id !== runId) return;
   const v = r => r.status === 'fulfilled' ? r.value : null;
@@ -218,6 +218,7 @@ async function run(parcel, label, membres) {
   S.ter = Geo.terrain(v(grid), parcel);
   try { S.ruiss = Geo.ruissellement(v(large), parcel); } catch (e) { S.ruiss = null; }
   S.etudes = v(etu) || [];
+  S.densite = v(dens); S.nature = v(nat);
   S.edges = Geo.classifyEdges(parcel, S.neigh);
   S.voies = Geo.voiesEnFace(parcel, S.edges, S.existant?.autour || []);
   S.idf = ['75', '77', '78', '91', '92', '93', '94', '95'].includes(parcel.properties.code_dep);
@@ -225,7 +226,7 @@ async function run(parcel, label, membres) {
   if (S.existant?.batiments?.length) src('existant').setData(turf.featureCollection(S.existant.batiments.map(b => b.f)));
   src('eau').setData(turf.featureCollection(S.eau.map(e => e.f)));
   drawFlow();
-  if (S.gpu.rnu || S.gpu.cc) { S.rules = R.rnuRules(S.existant, S.gpu.cc); S.rulesState = S.gpu.cc ? 'cc' : 'rnu'; }
+  if (S.gpu.rnu || S.gpu.cc) { S.rules = R.rnuRules(S.existant, S.gpu.cc, S.densite); S.rulesState = S.gpu.cc ? 'cc' : 'rnu'; }
   recompute();
   status('Données collectées. Lecture du règlement…', 45);
   await readReglement(false);
@@ -272,6 +273,7 @@ function exclusions() {
     if (/espace boisé|EBC|emplacement réservé/i.test(t) || ['01', '05'].includes(p.properties.typepsc)) ex.push(p);
     else if (/inconstructib/i.test(t) && !doublonPAPAG(p)) ex.push(p);
   }
+  for (const p of S.rules.empriseGraphique || []) ex.push(p); // emprise 0 % dessinée sur le plan
   if (S.rules.reculCimetiere > 0) for (const c of S.cimetieres) if (c.dist <= S.rules.reculCimetiere + 5) { try { ex.push(turf.buffer(c.f, S.rules.reculCimetiere, { units: 'meters' })); } catch {} }
   if (S.gpu.cc && S.gpu.secteurs?.length) { // hors secteur constructible de la carte communale
     const zc = S.gpu.secteurs.filter(f => f.properties.typesect === '01');
@@ -288,11 +290,15 @@ function reglesUrbaines() {
 }
 function recompute() {
   reglesUrbaines();
+  // Règles dessinées sur le plan (emprise par polygone, hauteur par secteur) : elles priment sur les valeurs types
+  if (S.gpu && !S.rules.graphique && S.gpu.prescriptions?.length) S.rules = R.reglesGraphiques(S.rules, S.gpu.prescriptions, S.parcel);
   const r = S.rules;
+  // Bande de constructibilité : ordre continu dans la bande, hauteur réduite au-delà
+  const rg = r.bande > 0 ? { ...r, bandePoly: Geo.bandePoly(S.parcel, S.edges, r.bande) } : r;
   const ex = exclusions();
-  S.buildable = Geo.footprintZone(S.parcel, S.edges, r, ex);
-  S.surfReculs = (() => { const z = ex.length ? Geo.footprintZone(S.parcel, S.edges, r, []) : S.buildable; return z ? turf.area(z) : 0; })();
-  S.allScen = Geo.scenarios(S.parcel, S.buildable, r, S.ter, S.voies);
+  S.buildable = Geo.footprintZone(S.parcel, S.edges, rg, ex);
+  S.surfReculs = (() => { const z = ex.length ? Geo.footprintZone(S.parcel, S.edges, rg, []) : S.buildable; return z ? turf.area(z) : 0; })();
+  S.allScen = Geo.scenarios(S.parcel, S.buildable, rg, S.ter, S.voies);
   S.picks = Geo.pickScenarios(S.allScen, S.ter);
   // Tissu pavillonnaire ou RNU : on propose aussi des maisons individuelles
   if (S.gpu.cc || S.gpu.rnu || r.hauteur <= 10) { try { const m = Geo.maisons(S.parcel, S.buildable, r, S.ter, S.voies); if (m) S.picks.push(m); } catch (e) { console.warn(e); } }
@@ -304,7 +310,7 @@ function recompute() {
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges });
+  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature });
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   S.bilan = S.bloque ? null : A.bilan(S.picks[S.selIdx]?.sdp, r, S.dvf, S.idf, { ...S.bilanP, parcelArea: S.parcelArea, reglesParDefaut: ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2 });
   S.synth = A.localSynthese(S.constats, S.picks[S.selIdx] || S.picks[0], S.bilan, S.existant);
@@ -467,7 +473,7 @@ function vSynthese() {
     ${(() => {
       const nomZ = `${/^zone/i.test(z?.libelle || '') ? '' : 'Zone '}${z?.libelle || ''}`;
       const psmv = S.constats.some(c => c.psmv), occ = S.constats.some(c => c.occupe), defRegles = S.constats.some(c => c.fiabilite && c.gravite !== 'info');
-      if (S.bloque) return `<div class="huge">${esc(nomZ)} : non constructible</div><div class="hint" style="margin-top:2px">Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'} : construction neuve en principe interdite.${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}</div>`;
+      if (S.bloque) return `<div class="huge">${esc(nomZ)} : non constructible</div><div class="hint" style="margin-top:2px">${z.cc ? 'Secteur non constructible de la carte communale' : `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'}`} : construction neuve en principe interdite.${s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}</div>`;
       const bloq = S.constats.find(c => c.gravite === 'bloquant');
       if (bloq) return `<div class="huge">Bloqué : ${esc(bloq.titre.toLowerCase())}</div><div class="hint" style="margin-top:2px">${s ? `Calcul théorique si ce point était levé : ${fmt(s.sdp)} m².` : ''}</div>`;
       if (psmv && S.existant?.sdp) return `<div class="huge">Réhabilitation : ≈ ${fmt(S.existant.sdp)} m²</div><div class="hint" style="margin-top:2px">Immeuble existant en secteur sauvegardé : on part de l'existant (restauration, surélévation si le PSMV l'autorise).${s ? ` Le neuf (${fmt(s.sdp)} m²) n'est qu'un calcul théorique.` : ''}</div>`;

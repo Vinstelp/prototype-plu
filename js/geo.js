@@ -67,7 +67,25 @@ export function classifyEdges(parcel, neigh) {
 }
 
 // ---------- Zone constructible au sol (après reculs et exclusions) ----------
+// Bande de constructibilité : partie de la parcelle à moins de d mètres des côtés sur rue
+export function bandePoly(parcel, edges, d) {
+  const v = (edges || []).filter(e => e.type === 'voie');
+  if (!d || !v.length) return null;
+  let u = null;
+  for (const e of v) { try { const b = turf.buffer(turf.lineString([e.A, e.B]), d, { units: 'meters', steps: 4 }); u = u ? (turf.union(turf.featureCollection([u, b])) || u) : b; } catch {} }
+  try { return u ? turf.intersect(turf.featureCollection([turf.feature(parcel.geometry), u])) : null; } catch { return null; }
+}
 export function footprintZone(parcel, edges, rules, exclusions = []) {
+  if (rules.bandePoly && !rules._dansBande) {
+    // Dans la bande : ordre continu (sur les limites latérales) ; au-delà : reculs normaux
+    const dedans = footprintZone(parcel, edges, { ...rules, reculLimites: rules.reculLimitesBande ?? 0, _dansBande: true }, exclusions);
+    const dehors = footprintZone(parcel, edges, { ...rules, _dansBande: true }, exclusions);
+    let a = null, b = null;
+    try { a = dedans ? turf.intersect(turf.featureCollection([dedans, rules.bandePoly])) : null; } catch {}
+    try { b = dehors ? turf.difference(turf.featureCollection([dehors, rules.bandePoly])) : null; } catch {}
+    if (a && b) { try { return turf.union(turf.featureCollection([a, b])) || a; } catch { return a; } }
+    return a || b;
+  }
   let zone = turf.feature(parcel.geometry);
   const cuts = [];
   for (const e of edges) {
@@ -153,6 +171,11 @@ function gabaritEtages(blocs, niveaux, rules, voies) {
     for (let k = 0; k < niveaux; k++) {
       const zTop = 3 * (k + 1);
       let poly = b, recul = false;
+      // Au-delà de la bande principale, la hauteur est plus basse : les étages hauts restent dans la bande
+      if (rules.bandePoly && rules.hauteurHorsBande && zTop > rules.hauteurHorsBande + 0.5) {
+        try { poly = turf.intersect(turf.featureCollection([poly, rules.bandePoly])); } catch {}
+        if (!poly) break;
+      }
       if (ratio > 0) for (const v of voies) {
         if (v.L == null) continue;
         const d = (zTop - ajout) / ratio - v.L; // distance à la rue qu'il faut laisser à ce niveau

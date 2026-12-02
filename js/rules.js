@@ -38,7 +38,7 @@ export const RNU_RULES = {
 
 // RNU (et cartes communales, qui renvoient au RNU) : règles déduites des articles R111-16, R111-17 et R111-28
 // et de la hauteur moyenne des bâtiments voisins (BD TOPO)
-export function rnuRules(existant, cc) {
+export function rnuRules(existant, cc, dens) {
   const hs = (existant?.autour || []).map(f => f.properties.hauteur).filter(h => h >= 2.5 && h <= 40);
   const moy = hs.length ? hs.reduce((a, b) => a + b, 0) / hs.length : null;
   const H = moy ? Math.min(15, Math.max(7, Math.round(moy * 2) / 2)) : 9;
@@ -47,7 +47,10 @@ export function rnuRules(existant, cc) {
     hauteur: H,
     hauteurSource: `RNU art. R111-28 : pas plus haut que la moyenne des constructions voisines${moy ? ` (BD TOPO : ${hs.length} bâtiments autour, ${moy.toFixed(1).replace('.', ',')} m en moyenne${moy < 7 ? ' ; 7 m retenus au minimum, soit une maison R+1' : ''})` : ' (pas de voisin mesuré, 9 m retenus)'} : hauteur à justifier`,
     ces: 0, cesSource: "RNU : pas d'emprise maximale",
-    reculLimites: Math.max(3, H / 2), reculLimitesSource: `RNU art. R111-17 : D ≥ max(3 m, H/2), soit ${Math.max(3, H / 2)} m, sauf construction sur la limite`,
+    // R111-17 : on peut bâtir sur la limite séparative. Dans un village serré (bâti mitoyen autour), c'est la règle de fait.
+    ...(dens && dens.n50 >= 8
+      ? { reculLimites: 0, reculLimitesSource: `RNU art. R111-17 : construction sur la limite séparative admise ; village dense (${dens.n50} bâtiments à moins de 50 m, BD TOPO), implantation en mitoyenneté retenue. Sinon D ≥ max(3 m, H/2)` }
+      : { reculLimites: Math.max(3, H / 2), reculLimitesSource: `RNU art. R111-17 : D ≥ max(3 m, H/2), soit ${Math.max(3, H / 2)} m, ou construction sur la limite (non retenue ici, bâti peu dense)` }),
     reculVoie: 0, reculVoieSource: "RNU art. R111-16 : pas de recul imposé, mais la hauteur ne dépasse pas la distance à l'alignement opposé",
     prospectVoie: 1, prospectVoieAjout: 0, prospectVoieSource: "RNU art. R111-16 : H ≤ L (distance à l'alignement opposé)",
     pleineTerre: 0, pleineTerreSource: 'RNU : pas de minimum',
@@ -92,6 +95,47 @@ export function urbainRules(rules, existant) {
   if (def('stationnement')) { r.stationnement = 0.5; r.stationnementSource = `0,5 place par logement${tag}`; }
   if (def('pleineTerre')) { r.pleineTerre = 10; r.pleineTerreSource = `10 %${tag}`; }
   r.urbain = true;
+  return r;
+}
+
+// Règles dessinées sur le plan (Géoportail) : emprise par polygone (100, 50, 0 %), hauteur par secteur (« NR/22 », « 7.00 »)
+// Elles priment sur une valeur par défaut, une valeur type ou une lecture par mots-clés.
+export function reglesGraphiques(rules, prescriptions, parcel) {
+  const r = { ...rules };
+  const faible = k => !r[k + 'Source'] || /défaut|valeur type|à remplacer|^Lu par mots-clés|^Écarté|tissu urbain dense/i.test(r[k + 'Source']);
+  const A = turf.area(parcel);
+  const inter = f => { try { const i = turf.intersect(turf.featureCollection([turf.feature(parcel.geometry), f])); return i ? turf.area(i) : 0; } catch { return 0; } };
+  const lib = p => `${p.properties.libelle || ''}`;
+  const surf = (prescriptions || []).filter(p => p.geometry && /Polygon/.test(p.geometry.type));
+  // Emprise
+  const emp = surf.map(p => ({ p, pct: /emprise(?:\s+constructible)?\s*:?\s*(\d{1,3})\s*%?/i.exec(lib(p))?.[1] })).filter(x => x.pct != null && +x.pct <= 100 && !/coefficient|biotope|pleine terre/i.test(lib(x.p)));
+  if (emp.length && faible('ces')) {
+    let tot = 0, couvert = 0; const parts = [];
+    for (const { p, pct } of emp) { const a = inter(p); if (a < 1) continue; tot += a * +pct / 100; couvert += a; parts.push(`${Math.round(a)} m² à ${pct} %`); }
+    if (couvert > 0.5 * A) {
+      r.ces = Math.round(100 * tot / A);
+      r.cesSource = `Plan de zonage (Géoportail) : emprise fixée par polygones sur la parcelle (${parts.join(', ')}), soit ${r.ces} % en moyenne`;
+      if (r.urbain && /tissu urbain dense/.test(rules.cesSource || '')) r.cesSource += ' (remplace la valeur type)';
+      r.empriseGraphique = emp.filter(x => +x.pct === 0).map(x => x.p);
+    }
+  }
+  // Hauteur : « Hauteur façade / hauteur absolue : NR/22 », « Périmètre d'application de la hauteur de façade » (txt 7.00)
+  const hts = surf.filter(p => /hauteur/i.test(lib(p)) && !/biotope/i.test(lib(p))).map(p => {
+    const t = `${p.properties.txt || ''}`;
+    const fa = /^\s*(NR|\d{1,2}(?:[.,]\d+)?)\s*\/\s*(NR|\d{1,2}(?:[.,]\d+)?)\s*$/i.exec(t);
+    let v = null, quoi = 'hauteur';
+    if (fa) { v = fa[2] !== 'NR' ? +fa[2].replace(',', '.') : fa[1] !== 'NR' ? +fa[1].replace(',', '.') : null; quoi = fa[2] !== 'NR' ? 'hauteur absolue' : 'hauteur de façade'; }
+    else if (/^\s*\d{1,2}(?:[.,]\d+)?\s*m?\s*$/.test(t)) { v = +t.replace(/[^\d.,]/g, '').replace(',', '.'); quoi = /fa[çc]ade/i.test(lib(p)) ? 'hauteur de façade' : 'hauteur'; }
+    else { const m = /(\d{1,2}(?:[.,]\d+)?)\s?m\b/.exec(lib(p)); if (m) v = +m[1].replace(',', '.'); }
+    return { p, v, quoi, a: inter(p) };
+  }).filter(x => x.v >= 3 && x.v <= 60 && x.a > 0.3 * A).sort((a, b) => b.a - a.a);
+  if (hts.length && faible('hauteur')) {
+    const h = hts[0];
+    // une hauteur de façade laisse en général un étage de comble ou d'attique au-dessus
+    r.hauteur = h.quoi === 'hauteur de façade' ? h.v + 3 : h.v;
+    r.hauteurSource = `Plan des hauteurs (Géoportail) : ${h.quoi} ${String(h.v).replace('.', ',')} m sur la parcelle${h.quoi === 'hauteur de façade' ? ', plus un niveau en comble ou attique' : ''} (« ${lib(h.p).slice(0, 90)} »)`;
+  }
+  r.graphique = true;
   return r;
 }
 
@@ -171,6 +215,19 @@ export function zonePages(pages, label, max = 45) {
   return null;
 }
 
+// ---------- Bande de constructibilité ----------
+export function lireBande(texte) {
+  const t = texte.replace(/\s+/g, ' ');
+  const num = x => Number(x.replace(',', '.'));
+  const m = /bande\s+(?:de\s+constructibilit[ée]|constructible)(?:\s+(?:principale|renforc[ée]e))?[^.]{0,120}?(?:profondeur|de|à|:)\s+(?:de\s+)?(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t);
+  if (!m || num(m[1]) < 8 || num(m[1]) > 40) return null;
+  const hb = /(?:au-del[àa]|en dehors|hors)\s+(?:de\s+(?:la|cette)\s+)?bande[^.]{0,220}?hauteur[^.]{0,120}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t)
+    || /hauteur[^.]{0,160}?(?:au-del[àa]|en dehors|hors)\s+(?:de\s+(?:la|cette)\s+)?bande[^.]{0,120}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t)
+    || /(?:au-del[àa]|en dehors|hors)\s+(?:de\s+(?:la|cette)\s+)?bande[^.]{0,60}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t);
+  const ok = hb && num(hb[1]) >= 3 && num(hb[1]) <= 40 && num(hb[1]) !== num(m[1]);
+  return { bande: num(m[1]), m, hb: ok ? hb : null, hauteurHorsBande: ok ? num(hb[1]) : null };
+}
+
 // ---------- Sans IA : motifs ----------
 export function regexRules(text, label = '') {
   const r = { ...DEFAULT_RULES, origine: 'motifs', notes: [] };
@@ -209,6 +266,9 @@ export function regexRules(text, label = '') {
   } else if ((m = /hauteur[^.]{0,160}?(?:distance|largeur)[^.]{0,120}?(?:alignement opposé|voie)[^.]{0,80}?major[ée]e de (\d{1,2}(?:[.,]\d+)?)\s?m/i.exec(t))) {
     r.prospectVoie = 1; r.prospectVoieAjout = num(m[1]); r.prospectVoieSource = cite(m);
   }
+  // Bande de constructibilité (principale) : profondeur depuis la voie où l'on bâtit en ordre continu ; au-delà, hauteur réduite
+  const bd = lireBande(t);
+  if (bd) { r.bande = bd.bande; r.bandeSource = cite(bd.m); if (bd.hb) { r.hauteurHorsBande = bd.hauteurHorsBande; r.hauteurHorsBandeSource = cite(bd.hb); } }
   if ((m = /cimeti[eè]res?[^.]{0,200}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('reculCimetiere', num(m[1]), m);
   if ((m = /(\d)[,.]?(\d)?\s?places? de stationnement par logement/i.exec(t))) set('stationnement', num(m[1] + (m[2] ? '.' + m[2] : '')), m);
   if ((m = /(\d{2})\s?% (?:minimum )?(?:de|du nombre de) logements? (?:locatifs? )?sociaux/i.exec(t))) set('logementSocial', num(m[1]), m);

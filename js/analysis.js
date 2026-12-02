@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796210835';
+import { askClaude } from './rules.js?v=1796225356';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -17,14 +17,22 @@ export function analyse(ctx) {
   const dom = /^97/.test(dep);
 
   // --- Agent règlement ---
-  if (!gpu.docs.length) add('Règlement', gpu.rnu ? 'info' : 'majeur', gpu.rnu ? 'Commune au RNU' : "Pas de document d'urbanisme publié",
+  const dc = gpu.docCommune;
+  if (!gpu.docs.length && dc) {
+    const spr = gpu.sup.some(x => /AC4/i.test(x.properties.suptype || ''));
+    add('Règlement', 'majeur', `${dc.type || 'PLU'} en vigueur, mais la parcelle est hors de son zonage publié`,
+      `La commune a un ${dc.type || 'document'} en vigueur sur le Géoportail (${dc.nom}${dc.publication ? `, publié le ${dc.publication}` : ''}), mais aucune de ses zones ne couvre ce terrain. ${spr ? "Le terrain est dans un site patrimonial remarquable : il relève sans doute du plan de sauvegarde (PSMV) ou du plan de valorisation (PVAP), qui remplace le PLU dans ce périmètre." : "Le terrain est peut-être dans un secteur couvert par un autre document (plan de sauvegarde, ZAC) ou le zonage est incomplet."}`,
+      "Géoportail de l'Urbanisme, document de la commune", spr ? "Demander le règlement du PSMV ou du PVAP en mairie ou à l'Architecte des Bâtiments de France." : "Demander en mairie quel règlement s'applique à cette parcelle.");
+  }
+  if (!gpu.docs.length && !dc) add('Règlement', gpu.rnu ? 'info' : 'majeur', gpu.rnu ? 'Commune au RNU' : "Pas de document d'urbanisme publié",
     gpu.rnu ? "Pas de PLU : ce sont les règles nationales qui s'appliquent, avec une constructibilité limitée aux parties déjà urbanisées." : "Aucun PLU trouvé sur le Géoportail de l'Urbanisme : il faut le demander en mairie avant de conclure.",
     "Géoportail de l'Urbanisme");
   if (gpu.cc) {
-    const zc = (gpu.secteurs || []).filter(f => f.properties.typesect === '01');
-    add('Règlement', z.typesect === '01' ? 'info' : 'bloquant', `Carte communale : ${z.typesect === '01' ? 'secteur constructible' : z.libelle ? `secteur ${z.libelle} (non constructible)` : 'secteur non trouvé'}`,
+    const zc = (gpu.secteurs || []).filter(f => ['01', '03'].includes(f.properties.typesect));
+    const ccOk = ['01', '03'].includes(z.typesect);
+    add('Règlement', ccOk ? 'info' : 'bloquant', `Carte communale : ${ccOk ? 'secteur constructible' : z.libelle ? `secteur ${z.libelle} (non constructible)` : 'secteur non trouvé'}`,
       `La commune a une carte communale${gpu.docs[0]?.name ? ` (${gpu.docs[0].name})` : ''} : elle délimite où l'on peut construire, et les règles de construction sont celles du RNU (R111-16 à R111-28).${zc.length && gpu.secteurs.length > zc.length ? ' Une partie du terrain est hors secteur constructible.' : ''}`,
-      `Géoportail de l'Urbanisme, carte communale, secteur ${z.libelle || '?'}`, z.typesect === '01' ? '' : "Les constructions nouvelles sont interdites hors secteur constructible, sauf extension de l'existant et équipements.");
+      `Géoportail de l'Urbanisme, carte communale, secteur ${z.libelle || '?'}`, ccOk ? '' : "Les constructions nouvelles sont interdites hors secteur constructible, sauf extension de l'existant et équipements.");
   }
   if (!gpu.cc && (z.typezone === 'A' || z.typezone === 'N')) {
     const stecal = /STECAL|taille et (?:de )?capacit|loisir|tourisme|touristique|camping|h[ée]bergement|équipement|sport/i.test(long);
@@ -32,6 +40,30 @@ export function analyse(ctx) {
       stecal ? `Le libellé du PLU dit : « ${long} ». C'est un secteur de taille et de capacité limitées (STECAL) réservé à cet usage : des logements ordinaires n'y sont pas prévus.` : `Les constructions nouvelles y sont en principe interdites, sauf exceptions très encadrées.${long ? ` Libellé du PLU : « ${long} ».` : ''}`,
       `PLU, zone ${z.libelle}`, stecal ? "Seules les constructions liées à la vocation du secteur sont admises : vérifier le règlement du STECAL, ou viser un autre terrain." : "Vérifier les secteurs de taille et de capacité limitées (STECAL) ou une évolution du PLU.");
   }
+  // RNU : on ne construit que dans les parties actuellement urbanisées (L111-3). On le juge au bâti voisin (BD TOPO).
+  const ds = ctx.densite;
+  const nbTxt = ds ? `${ds.n50} bâtiment(s) à moins de 50 m, ${ds.n100} à moins de 100 m, ${ds.n200} à moins de 200 m (BD TOPO)` : '';
+  if (gpu.rnu && !gpu.cc && ds) {
+    if (ds.n100 < 6 && ds.n200 < 12) add('Règlement', ds.sur ? 'majeur' : 'bloquant', ds.sur ? 'Bâti isolé, hors des parties urbanisées' : 'Hors des parties actuellement urbanisées (RNU)',
+      `Commune sans PLU : les constructions nouvelles ne sont admises que dans les parties déjà urbanisées (article L111-3). Ici, ${nbTxt} : le terrain est isolé.${ds.sur ? " Le bâtiment existant peut être adapté ou agrandi, pas multiplié." : ''}`,
+      "Code de l'urbanisme L111-3 et L111-4, BD TOPO (IGN)", ds.sur ? "Viser l'extension mesurée ou le changement de destination de l'existant." : "Seules les exceptions de L111-4 (agriculture, équipements, extension de l'existant) restent possibles : viser un terrain dans le bourg.");
+    else if ((ds.n100 < 12 || ds.n50 < 3) && !ds.sur) add('Règlement', 'majeur', 'En limite des parties urbanisées (RNU) : à confirmer',
+      `Commune sans PLU : on ne construit que dans les parties déjà urbanisées (L111-3). Ici, ${nbTxt} : le terrain est en frange, la mairie et la DDT peuvent juger qu'il étend l'urbanisation.`,
+      "Code de l'urbanisme L111-3, BD TOPO (IGN)", "Demander un certificat d'urbanisme opérationnel avant d'acheter.");
+  }
+  // Loi Littoral : extension de l'urbanisation seulement en continuité d'une agglomération ou d'un village (L121-8)
+  if (gpu.littoral && (gpu.rnu || gpu.cc) && ds) {
+    if (ds.n200 < 40) add('Règlement', 'bloquant', 'Hameau en commune littorale : pas de construction nouvelle',
+      `Loi Littoral : l'urbanisation ne peut s'étendre qu'en continuité des agglomérations et villages (article L121-8). Ici, ${nbTxt} : c'est un hameau ou un écart, pas un village. Sans PLU ni SCoT qui y délimite un « secteur déjà urbanisé », aucune construction nouvelle n'y est admise.`,
+      "Code de l'urbanisme L121-8, BD TOPO (IGN)", ds.sur ? "Seuls l'adaptation et une extension limitée du bâtiment existant restent possibles." : "Viser un terrain dans le bourg ou le village.");
+    else if (ds.n200 < 80) add('Règlement', 'majeur', 'Loi Littoral : village ou simple hameau ? (à vérifier)',
+      `Ici, ${nbTxt}. Si le groupe de maisons n'est pas reconnu comme village, l'extension de l'urbanisation y est interdite (L121-8).`,
+      "Code de l'urbanisme L121-8, BD TOPO (IGN)", "Faire confirmer par la DDTM ou un certificat d'urbanisme que le secteur est un village.");
+  }
+  // Bande de constructibilité lue dans le règlement ou sur le web
+  if (rules.bande > 0) add('Règlement', 'mineur', `Bande de constructibilité de ${fmt(rules.bande, 1)} m depuis la rue`,
+    `Dans la bande, on bâtit en ordre continu${rules.hauteurHorsBande ? ` ; au-delà, la hauteur tombe à ${fmt(rules.hauteurHorsBande, 1)} m` : ' ; au-delà, des règles plus strictes s\'appliquent'}. Le volume calculé en tient compte.`,
+    rules.bandeSource || 'Règlement', "Concentrer la hauteur sur rue et garder les cœurs d'îlot bas.");
   // Trou comblé par la recherche web : la zone n'admet pas de logements nouveaux
   const trR = (ctx.trous || []).find(t => t.cle === 'regles' && t.reponse?.zone_trouvee);
   const resW = trR?.reponse?.resume || '';
@@ -47,7 +79,7 @@ export function analyse(ctx) {
     else if (/activit|industri|artisan|commerc|économique|portuaire|aéroportuaire|militaire|ferroviaire/i.test(long) && !/habitat|logement|mixte|résidenti/i.test(long)) add('Règlement', 'majeur', 'Zone à vocation d\'activités', `Libellé : « ${long} ». Le logement y est souvent interdit ou limité au gardiennage.`, `PLU, zone ${z.libelle}`, 'Vérifier les destinations autorisées dans le règlement (article 1 ou 2).');
     else if (/[ée]quipement|loisir|sport|camping|tourisme/i.test(long) && !/habitat|logement|mixte/i.test(long)) add('Règlement', 'majeur', 'Zone réservée aux équipements ou aux loisirs', `Libellé : « ${long} ». Les logements ordinaires n'y sont en principe pas prévus.`, `PLU, zone ${z.libelle}`, 'Vérifier les destinations autorisées dans le règlement.');
   }
-  if (z.typezone === 'AUs') add('Règlement', 'bloquant', 'Zone à urbaniser stricte', "Elle ne s'ouvre qu'après une modification ou une révision du PLU.", `PLU, zone ${z.libelle}`, "Se renseigner sur le calendrier d'ouverture à l'urbanisation auprès de la collectivité.");
+  if (z.typezone === 'AUs' && !z.cc) add('Règlement', 'bloquant', 'Zone à urbaniser stricte', "Elle ne s'ouvre qu'après une modification ou une révision du PLU.", `PLU, zone ${z.libelle}`, "Se renseigner sur le calendrier d'ouverture à l'urbanisation auprès de la collectivité.");
   if (z.typezone === 'AUc') add('Règlement', 'mineur', 'Zone à urbaniser ouverte', "Constructible, souvent sous condition d'une opération d'ensemble et du respect de l'OAP.", `PLU, zone ${z.libelle}`, "Lire l'OAP du secteur avant de dessiner le plan masse.");
   const nbDef = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(rules[k + 'Source'] || '') && !/^Lu sur le web/.test(rules[k + 'Source'] || '')).length;
   const nbWeb = ['hauteur', 'ces', 'reculVoie', 'reculLimites', 'stationnement', 'logementSocial'].filter(k => /^Lu sur le web/.test(rules[k + 'Source'] || '')).length;
@@ -160,7 +192,7 @@ export function analyse(ctx) {
     `Le règlement retenu impose ${rules.reculCoursEau} m de recul aux berges. ${c.permanent ? 'Écoulement permanent.' : 'Écoulement intermittent : il peut être sec une partie de l\'année et déborder en orage.'}`,
     'BD TOPO, tronçons hydrographiques', "Garder une bande libre le long du cours d'eau et éviter les sous-sols de ce côté.");
   const inondAdresse = (risques.adresse || []).some(x => /inond/i.test(x.libelle) && /existant|concern|fort|moyen/i.test(x.adresse || ''));
-  if ((risques.azi || []).length) add('Eau', inondAdresse || (c && c.dist <= 50) ? 'majeur' : 'mineur', `Zone inondable connue : ${risques.azi.map(a => a.nom).join(', ')}`, "Un atlas des zones inondables couvre ce secteur : plancher bas surélevé et pas de sous-sol habitable à prévoir.", 'Géorisques, atlas des zones inondables', "Situer précisément la parcelle sur la carte de l'aléa et caler le rez-de-chaussée au-dessus des plus hautes eaux.");
+  if ((risques.azi || []).length) add('Eau', inondAdresse ? 'majeur' : 'mineur', `${inondAdresse ? 'Zone inondable connue' : 'Atlas des zones inondables sur la commune'} : ${risques.azi.map(a => a.nom).join(', ')}`, inondAdresse ? "L'atlas des zones inondables et le rapport à l'adresse concordent : plancher bas surélevé et pas de sous-sol habitable à prévoir." : `Un atlas des zones inondables couvre une partie de la commune, mais le rapport Géorisques ne place pas cette adresse en zone inondable${c && c.dist <= 50 ? ` ; un cours d'eau passe à ${c.dist} m` : ''}.`, 'Géorisques, atlas des zones inondables', "Situer précisément la parcelle sur la carte de l'aléa et caler le rez-de-chaussée au-dessus des plus hautes eaux.");
 
   // --- Agent relief ---
   if (ter) {
@@ -211,7 +243,25 @@ export function analyse(ctx) {
     if (gpu.littoral) add('Règlement', 'mineur', 'Zone des 50 pas géométriques (à vérifier)', "Sur le littoral des Antilles, de la Réunion et de la Guyane, une bande d'environ 81 m depuis le rivage appartient en principe à l'État : on ne peut y construire qu'après cession ou autorisation.", 'Code général de la propriété des personnes publiques (L5111-1)', "Vérifier auprès de la DEAL que la parcelle est hors de la zone des 50 pas.");
   }
   const alt = ter?.zmin;
-  if (!dom && alt >= 700 || ['05', '73', '74'].includes(dep) && alt >= 500) add('Règlement', 'mineur', 'Loi Montagne probable (à vérifier)', `Terrain à ${fmt(alt)} m d'altitude : la commune est probablement en zone de montagne. L'urbanisation doit se faire en continuité des bourgs et hameaux existants, et les terres agricoles sont protégées.`, 'Altitude RGE ALTI, estimation à confirmer', "Vérifier le classement en zone de montagne et la continuité avec le bâti existant.");
+  const montDep = ['04', '05', '06', '09', '15', '2A', '2B', '38', '48', '64', '65', '66', '73', '74'].includes(dep);
+  const isole = ds && ds.n100 < 3 && !ds.sur;
+  if (!dom && alt >= 700 || montDep && alt >= 500 || dom && alt >= 400 && dep === '974') add('Règlement', isole && (gpu.rnu || gpu.cc) ? 'majeur' : 'mineur', 'Loi Montagne probable (à vérifier)', `Terrain à ${fmt(alt)} m d'altitude : la commune est probablement en zone de montagne. L'urbanisation doit se faire en continuité des bourgs, villages, hameaux et groupes de constructions existants (L122-5), et les terres agricoles sont protégées.${ds ? ` Ici, ${nbTxt} : ${isole ? 'le terrain paraît en discontinuité, construction nouvelle très incertaine' : 'la continuité avec le bâti existant paraît assurée'}.` : ''}`, 'Altitude RGE ALTI, estimation à confirmer', "Vérifier le classement en zone de montagne et la continuité avec le bâti existant.");
+
+  // --- Protections naturelles (INPN, API Carto nature) ---
+  const nat = ctx.nature;
+  if (nat) {
+    const noms = k => [...new Set((nat[k] || []).map(x => x.nom).filter(Boolean))];
+    const pn = noms('pn');
+    const coeur = pn.filter(n => /c(?:oe|œ)ur/i.test(n) || !/adh[ée]sion/i.test(n));
+    if (coeur.length) add('Nature', 'bloquant', `Cœur de parc national : ${coeur.join(', ').replace(/\s*\[.*?\]/g, '')}`, "Dans le cœur d'un parc national, toute construction nouvelle est interdite sauf autorisation spéciale du directeur du parc, rarement accordée pour du logement.", 'INPN, parcs nationaux (API Carto)', "Viser un terrain hors du cœur, dans l'aire d'adhésion.");
+    else if (pn.length) add('Nature', 'info', `Aire d'adhésion du parc national : ${pn.join(', ').replace(/\s*\[.*?\]/g, '')}`, "La commune a adhéré à la charte du parc : pas d'interdiction, mais le PLU et les projets doivent la respecter.", 'INPN, parcs nationaux (API Carto)');
+    for (const n of noms('rnn').concat(noms('rnr'))) add('Nature', 'bloquant', `Réserve naturelle : ${n}`, "Les travaux qui modifient l'état ou l'aspect des lieux sont interdits ou soumis à autorisation spéciale.", 'INPN, réserves naturelles (API Carto)', 'Viser un autre terrain.');
+    const n2000 = [...noms('natura-habitat'), ...noms('natura-oiseaux')];
+    if (n2000.length) add('Nature', 'mineur', `Site Natura 2000 : ${[...new Set(n2000)].join(', ')}`, "Le terrain est dans un site Natura 2000 : selon le projet, une évaluation des incidences peut être demandée avec le permis.", 'INPN, Natura 2000 (API Carto)', "Vérifier si le projet figure sur les listes de la préfecture et prévoir un pré-diagnostic écologique.");
+    if (noms('pnr').length) add('Nature', 'info', `Parc naturel régional : ${noms('pnr').join(', ')}`, "La charte du parc encadre le PLU (paysage, densité, matériaux) ; le parc peut donner un avis sur les projets.", 'INPN, parcs naturels régionaux (API Carto)');
+    if (noms('znieff1').length) add('Nature', 'mineur', `ZNIEFF de type 1 : ${noms('znieff1').join(', ')}`, "Zone d'intérêt écologique reconnu : pas d'interdiction en soi, mais un projet qui détruit des espèces protégées peut être refusé ou exiger une dérogation.", 'INPN, ZNIEFF (API Carto)', 'Faire un inventaire faune-flore avant de fixer le projet.');
+    else if (noms('znieff2').length) add('Nature', 'info', `ZNIEFF de type 2 : ${noms('znieff2').join(', ')}`, 'Grand ensemble naturel riche : à prendre en compte dans le volet paysager.', 'INPN, ZNIEFF (API Carto)');
+  }
 
   // --- Orchestrateur : croisements entre domaines ---
   const best = scen?.[0];
