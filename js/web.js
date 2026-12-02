@@ -1,4 +1,4 @@
-import { lireBande } from './rules.js?v=1796225737';
+import { lireBande } from './rules.js?v=1796225766';
 // Recherche web (Exa) : une passe « deep » large sur l'adresse, puis 2 à 4 recherches ciblées
 // sur ce qu'elle signale et sur ce que le site a repéré. Exa refuse les appels directs depuis un
 // navigateur (CORS) : on passe par un relais (Cloudflare Worker, voir worker/exa-relais.js).

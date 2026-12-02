@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796225737';
+import { askClaude } from './rules.js?v=1796225766';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -91,7 +91,7 @@ export function analyse(ctx) {
   const ebc = gpu.prescriptions.filter(p => /bois|EBC|espace boisé/i.test(`${p.properties.libelle} ${p.properties.txt}`) || p.properties.typepsc === '01');
   if (ebc.length) add('Règlement', 'majeur', 'Espace boisé classé sur la parcelle', "Aucune construction ni défrichement possible dans son périmètre ; il est retiré de la surface constructible.", 'PLU, prescription EBC', "Implanter le bâti hors du périmètre boisé ; il compte souvent dans la pleine terre.");
   const papag = ctx.papag || [];
-  const er = gpu.prescriptions.filter(p => !papag.includes(p) && (/emplacement réservé/i.test(`${p.properties.libelle} ${p.properties.txt}`) || p.properties.typepsc === '05'));
+  const er = gpu.prescriptions.filter(p => !papag.includes(p) && ((/emplacement réservé/i.test(`${p.properties.libelle} ${p.properties.txt}`) && !/mixit|taille de logement|servitude/i.test(`${p.properties.libelle} ${p.properties.txt}`)) || p.properties.typepsc === '05'));
   if (papag.length) {
     // L151-41 5° : gel de 5 ans au plus. On cherche la date de départ dans le règlement.
     const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];

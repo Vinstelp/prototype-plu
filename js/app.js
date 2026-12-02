@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796225737';
-import * as Geo from './geo.js?v=1796225737';
-import * as R from './rules.js?v=1796225737';
-import * as A from './analysis.js?v=1796225737';
-import * as RL from './relecture.js?v=1796225737';
-import { reportHTML } from './report.js?v=1796225737';
-import * as PA from './parti.js?v=1796225737';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796225737';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796225737';
+import * as D from './data.js?v=1796225766';
+import * as Geo from './geo.js?v=1796225766';
+import * as R from './rules.js?v=1796225766';
+import * as A from './analysis.js?v=1796225766';
+import * as RL from './relecture.js?v=1796225766';
+import { reportHTML } from './report.js?v=1796225766';
+import * as PA from './parti.js?v=1796225766';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796225766';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796225766';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -270,7 +270,8 @@ function exclusions() {
   for (const p of S.gpu.prescriptions) {
     if (!p.geometry || !/Polygon/.test(p.geometry.type) || isPAPAG(p)) continue;
     const t = `${p.properties.libelle} ${p.properties.txt}`;
-    if (/espace boisé|EBC|emplacement réservé/i.test(t) || ['01', '05'].includes(p.properties.typepsc)) ex.push(p);
+    // « Emplacement réservé SMS1 : servitude de mixité sociale » (Lille) n'est pas une emprise réservée : il couvre toute la zone
+    if (/espace boisé|EBC/i.test(t) || (/emplacement réservé/i.test(t) && !/mixit|taille de logement|servitude/i.test(t)) || ['01', '05'].includes(p.properties.typepsc)) ex.push(p);
     else if (/inconstructib/i.test(t) && !doublonPAPAG(p)) ex.push(p);
   }
   for (const p of S.rules.empriseGraphique || []) ex.push(p); // emprise 0 % dessinée sur le plan
