@@ -1,6 +1,6 @@
 // Planche de synthèse d'une page (paysage) : plan des contraintes, enveloppe 3D, scénarios, vigilance.
 // Tout est dessiné en SVG à partir des géométries, pour s'imprimer net sans dépendre de la carte.
-import { localFrame } from './geo.js?v=1796197117';
+import { localFrame } from './geo.js?v=1796197151';
 
 const C = { bleu: '#0e4c6e', ciel: '#9fd3ef', vert: '#7cbf7a', orange: '#e0752d', gris: '#8d939b', grisC: '#c9cdd2', eau: '#1f6fd1', rouge: '#c8371e' };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -131,6 +131,7 @@ export function axo(S, etages, W, H, opts = {}) {
   }
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" xmlns="http://www.w3.org/2000/svg" style="font-family:var(--sans,system-ui,sans-serif)">${svg}</svg>`;
 }
+const cut = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n).replace(/\s+\S*$/, '') + '…' : t; };
 const short = s => { s = String(s || ''); const m = /p\. \d+/.exec(s); return /défaut/i.test(s) ? 'valeur par défaut, à vérifier' : m ? `règlement, ${m[0]}` : s.slice(0, 32); };
 
 // ---------- 3. Planche ----------
@@ -168,12 +169,13 @@ export function plancheHTML(S) {
         <li>${ex?.emprise ? `Bâti existant : ${fmt(ex.emprise)} m² au sol, ${ex.niveauxMax} niv.${ex.logements ? `, ${ex.logements} logts` : ''}` : 'Terrain sans bâti repéré'}</li>
         <li>${permis ? `${esc(permis.type || '')} ${esc(permis.numero || '')} (${esc(permis.date || '')}, ${esc(permis.etat)})` : 'Aucun permis enregistré depuis 2013'}</li>
       </ul></div>
-      ${plan(S, 520, 300, { blocs: S.picks[ri]?.blocs })}
+      ${plan(S, 520, 250, { blocs: S.picks[ri]?.blocs })}
       <div class="pl-leg"><span><i style="border:2px dashed ${C.bleu}"></i>Limite de parcelle (cadastre)</span><span><i class="h"></i>Bandes de recul</span><span><i style="background:#d7eef9;border:1px solid ${C.bleu}"></i>Espace constructible</span><span><i style="background:${C.grisC}"></i>Bâti voisin</span><span><i style="background:${C.gris};opacity:.6"></i>Bâti existant</span><span><i style="background:${C.orange}"></i>Implantation proposée</span>${S.ter?.pente >= 1.5 ? `<span><i style="background:${C.eau}"></i>Ruissellement</span>` : ''}</div>
     </section>
     <section class="pl-box"><h3>2. Enveloppe volumétrique 3D</h3>
-      <div class="pl-ctx"><b>Principe</b> : la zone constructible est extrudée jusqu'à la hauteur maximale (volume bleu). Les volumes clairs sont un exemple d'implantation, pas un projet autorisé.</div>
-      ${axo(S, S.picks[ri]?.etages, 520, 300, { enveloppe: true })}
+      
+      ${axo(S, S.picks[ri]?.etages, 520, 230, { enveloppe: true })}
+      <div class="pl-scs">Volume bleu : zone constructible montée à la hauteur maximale. Volumes clairs : implantation proposée, pas un projet autorisé.</div>
       <div class="pl-sc"><b>Scénarios</b> (exemples illustratifs, à étudier)<div class="pl-sc3">${sc.map(x => `<div><div class="pl-sct">${esc(x.t)}</div>${x.svg}<div class="pl-scs">${esc(x.sous)}</div></div>`).join('')}</div></div>
     </section>
   </div>
@@ -181,8 +183,8 @@ export function plancheHTML(S) {
     <section class="pl-box pl-v"><h3>Principales règles et points de vigilance</h3><ul>
       ${PA.phrase_cle ? `<li class="pl-parti"><b>Parti proposé</b> : ${esc(PA.phrase_cle)}</li>` : ''}
       <li><b>Règles</b> : hauteur ${fmt(S.rules.hauteur, 1)} m, emprise ${S.rules.ces ? S.rules.ces + ' %' : 'non limitée'}, recul rue ${fmt(S.rules.reculVoie, 1)} m, limites ${fmt(S.rules.reculLimites, 1)} m, pleine terre ${S.rules.pleineTerre} %${S.rules.prospectVoie ? `, prospect H ≤ ${S.rules.prospectVoie}×L + ${S.rules.prospectVoieAjout} m` : ''}.</li>
-      ${vig.map(c => `<li><b>${esc(c.domaine)}</b> : ${esc(c.titre)}${c.parade ? ` → ${esc(c.parade)}` : ''}</li>`).join('')}
-      ${doutes.map(x => `<li class="pl-dt"><b>À vérifier</b> : ${esc(x.point)}</li>`).join('')}
+      ${vig.map(c => `<li><b>${esc(c.domaine)}</b> : ${esc(c.titre)}${c.parade ? ` → ${esc(cut(c.parade, 110))}` : ''}</li>`).join('')}
+      ${doutes.slice(0, 2).map(x => `<li class="pl-dt"><b>À vérifier</b> : ${esc(cut(x.point, 130))}</li>`).join('')}
     </ul></section>
     <section class="pl-box pl-tr"><h3>Éléments complémentaires à nous transmettre</h3><ul>${tr.slice(0, 6).map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>
   </div>

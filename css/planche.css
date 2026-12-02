@@ -87,7 +87,7 @@
   #report .planche, #report .rp-page { font-family: var(--sans, system-ui, sans-serif); }
   #report .planche h3, #report .rp-page h3 { border-bottom: 0; }
   #report .planche > .pl-grid > .pl-box > h3 { border-bottom: 1px solid var(--pk); }
-  .planche .pl-grid:first-of-type svg { max-height: 82mm; }
+  
   .planche { break-after: page; }
   .rp-page:first-child { break-before: auto; }
 }
