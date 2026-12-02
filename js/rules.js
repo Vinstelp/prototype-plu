@@ -41,11 +41,11 @@ export const RNU_RULES = {
 export function rnuRules(existant, cc) {
   const hs = (existant?.autour || []).map(f => f.properties.hauteur).filter(h => h >= 2.5 && h <= 40);
   const moy = hs.length ? hs.reduce((a, b) => a + b, 0) / hs.length : null;
-  const H = moy ? Math.min(15, Math.max(6, Math.round(moy * 2) / 2)) : 9;
+  const H = moy ? Math.min(15, Math.max(7, Math.round(moy * 2) / 2)) : 9;
   return {
     ...DEFAULT_RULES,
     hauteur: H,
-    hauteurSource: `RNU art. R111-28 : pas plus haut que la moyenne des constructions voisines${moy ? ` (BD TOPO : ${hs.length} bâtiments autour, ${moy.toFixed(1).replace('.', ',')} m en moyenne)` : ' (pas de voisin mesuré, 9 m retenus)'} : hauteur à justifier`,
+    hauteurSource: `RNU art. R111-28 : pas plus haut que la moyenne des constructions voisines${moy ? ` (BD TOPO : ${hs.length} bâtiments autour, ${moy.toFixed(1).replace('.', ',')} m en moyenne${moy < 7 ? ' ; 7 m retenus au minimum, soit une maison R+1' : ''})` : ' (pas de voisin mesuré, 9 m retenus)'} : hauteur à justifier`,
     ces: 0, cesSource: "RNU : pas d'emprise maximale",
     reculLimites: Math.max(3, H / 2), reculLimitesSource: `RNU art. R111-17 : D ≥ max(3 m, H/2), soit ${Math.max(3, H / 2)} m, sauf construction sur la limite`,
     reculVoie: 0, reculVoieSource: "RNU art. R111-16 : pas de recul imposé, mais la hauteur ne dépasse pas la distance à l'alignement opposé",
