@@ -74,10 +74,14 @@ export async function gpuAll(parcel, pt) {
 
 export function reglementUrl(zone, details) {
   const q = zone?.properties || {};
-  if (q.urlfic && /^https:\/\/.*\.pdf$/i.test(q.urlfic)) return q.urlfic;
-  if (q.nomfic && details?.writingMaterials?.[q.nomfic]) return details.writingMaterials[q.nomfic];
-  if (q.nomfic && q.partition && q.gpu_doc_id) return `https://data.geopf.fr/annexes/gpu/documents/${encodeURIComponent(q.partition)}/${encodeURIComponent(q.gpu_doc_id)}/${encodeURIComponent(q.nomfic)}`;
-  return null;
+  // Le site du GPU ne renvoie pas d'en-têtes CORS : on passe par data.geopf.fr/annexes, qui les renvoie.
+  const annexe = (part, id, f) => `https://data.geopf.fr/annexes/gpu/documents/${encodeURIComponent(part)}/${encodeURIComponent(id)}/${encodeURIComponent(f)}`;
+  const wm = q.nomfic && details?.writingMaterials?.[q.nomfic];
+  const id = q.gpu_doc_id || (wm && wm.match(/document\/([0-9a-f]{32})/)?.[1]) || details?.id;
+  const part = q.partition || details?.partition;
+  if (q.nomfic && part && id) return annexe(part, id, q.nomfic);
+  if (q.urlfic && /^https:\/\/data\.geopf\.fr\/.*\.pdf$/i.test(q.urlfic)) return q.urlfic;
+  return wm || (/\.pdf$/i.test(q.urlfic || '') ? q.urlfic : null);
 }
 
 // ---------- Risques ----------

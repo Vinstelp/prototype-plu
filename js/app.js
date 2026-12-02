@@ -51,6 +51,7 @@ const map = new maplibregl.Map({
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
 const src = id => map.getSource(id);
+const mapReady = new Promise(r => { const t = setInterval(() => { if (map.getSource('parcel')) { clearInterval(t); r(); } }, 50); });
 document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-b]').forEach(x => x.classList.toggle('on', x === b));
   map.setLayoutProperty('plan', 'visibility', b.dataset.b === 'plan' ? 'visible' : 'none');
@@ -122,6 +123,7 @@ async function run(parcel, label) {
   const [lon, lat] = pt.coordinates;
   S = { parcel, label, pt, lon, lat, parcelArea: turf.area(parcel), rules: { ...R.DEFAULT_RULES }, rulesState: 'attente', bilanP: {}, synthAI: null, aiState: null, selIdx: 0, startedAt: new Date() };
   $('#tabs').hidden = false;
+  await mapReady; if (id !== runId) return;
   src('parcel').setData(parcel); ['zone', 'buildable', 'blocks', 'eau', 'flow'].forEach(s => src(s).setData(EMPTY));
   const b = turf.bbox(parcel); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 });
   status('Collecte des données : urbanisme, risques, relief, cours d\'eau, prix…', 15);
