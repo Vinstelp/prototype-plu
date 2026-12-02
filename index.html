@@ -59,9 +59,14 @@
   <p>Sans clé, l'outil lit le règlement par recherche de mots-clés et rédige une synthèse automatique. Avec une clé, Claude lit vraiment le règlement de la zone, cite chaque article, puis relie les constats et propose des parades.</p>
   <p>La clé reste dans ce navigateur (stockage local) et n'est envoyée qu'à api.anthropic.com. Créez-en une sur console.anthropic.com.</p>
   <input id="keyIn" type="password" placeholder="sk-ant-..." autocomplete="off">
+  <h2 style="margin-top:18px">Recherche web Exa (facultative)</h2>
+  <p>Cherche sur le web ce qui touche l'adresse : presse locale, études, projets de la commune. Environ 20 s et moins de 0,04 $ par analyse. Il faut une clé Exa (dashboard.exa.ai) et votre relais Cloudflare, car Exa refuse les appels directs depuis un navigateur.</p>
+  <p>La clé reste dans ce navigateur et n'est envoyée qu'à votre relais, qui la transmet à api.exa.ai.</p>
+  <input id="relaisIn" type="url" placeholder="Adresse du relais : https://exa-relais.….workers.dev" autocomplete="off">
+  <input id="exaIn" type="password" placeholder="Clé Exa" autocomplete="off">
   <div class="row"><button class="ghost" id="keyDel" type="button">Effacer</button><button class="ghost" id="keyCancel" type="button">Annuler</button><button id="keySave" type="button">Enregistrer</button></div>
 </dialog>
 <div id="report"></div>
-<script type="module" src="js/app.js?v=1796199006"></script>
+<script type="module" src="js/app.js?v=1796201078"></script>
 </body>
 </html>

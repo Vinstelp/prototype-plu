@@ -1,9 +1,9 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796199006';
-import { plancheHTML, plan, axo, permisRecent } from './planche.js?v=1796199006';
-import { axeTexte } from './parti.js?v=1796199006';
+import { SOURCES, refTexte } from './data.js?v=1796201078';
+import { plancheHTML, plan, axo, permisRecent } from './planche.js?v=1796201078';
+import { axeTexte } from './parti.js?v=1796201078';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -112,6 +112,7 @@ export function reportHTML(S, level, img, h) {
     ${l.length ? `<table class="rp-t2"><tr><th>Niveau</th><th>Point</th><th>Pourquoi</th></tr>${l.map(x => `<tr><td>${esc(x.gravite)}</td><td><b>${esc(x.point)}</b>${x.a_faire ? `<br>${esc(x.a_faire)}` : ''}</td><td>${esc(x.pourquoi)} <span class="src">${esc(x.source)}</span></td></tr>`).join('')}</table>` : '<p>Aucune incohérence repérée.</p>'}
     ${syn.verifications?.length ? `<ul>${syn.verifications.map(v => `<li>${esc(v)}</li>`).join('')}</ul>` : ''}
     ${ann.length ? `<h3>Mentions dans les annexes du PLU</h3><ul class="src">${ann.map(a => a.extraits.map(x => `<li>${esc(annexeNom ? annexeNom(a.doc) : a.doc)}, p. ${x.page} (${esc(x.quoi)}) : « ${esc(x.texte.slice(0, 220))} »</li>`).join('')).join('')}</ul>` : ''}
+    ${S.web?.elements?.length ? `<h3>Recherche web (Exa, ${esc(String(S.web.duree))} s)</h3><ul class="src">${S.web.elements.map(e => `<li><b>${esc(e.categorie)}</b> : ${esc(e.constat)} ${esc(e.source_url)}</li>`).join('')}${S.web.recherches.flatMap(r => r.resultats.map(x => `<li><b>${esc(r.sujet)}</b> : ${esc(x.titre)} ${esc(x.url)}</li>`)).join('')}</ul>` : ''}
     ${sources(true)}`);
   return html;
 

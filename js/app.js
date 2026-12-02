@@ -1,11 +1,12 @@
-import * as D from './data.js?v=1796199006';
-import * as Geo from './geo.js?v=1796199006';
-import * as R from './rules.js?v=1796199006';
-import * as A from './analysis.js?v=1796199006';
-import * as RL from './relecture.js?v=1796199006';
-import { reportHTML } from './report.js?v=1796199006';
-import * as PA from './parti.js?v=1796199006';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796199006';
+import * as D from './data.js?v=1796201078';
+import * as Geo from './geo.js?v=1796201078';
+import * as R from './rules.js?v=1796201078';
+import * as A from './analysis.js?v=1796201078';
+import * as RL from './relecture.js?v=1796201078';
+import { reportHTML } from './report.js?v=1796201078';
+import * as PA from './parti.js?v=1796201078';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796201078';
+import { rechercheWeb } from './web.js?v=1796201078';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -13,6 +14,7 @@ export const fmt = (n, d = 0) => n == null || isNaN(n) ? '—' : Number(n).toLoc
 const out = $('#out');
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
 const apiKey = () => store.get('claudeKey');
+const exaCfg = () => { const cle = store.get('exaKey'), relais = store.get('exaRelais'); return cle && relais ? { cle, relais } : null; };
 
 let S = null; // état de l'analyse en cours
 let tab = 'synthese';
@@ -117,12 +119,18 @@ $('#f').addEventListener('submit', async e => {
 
 // ---------------- Clé Claude ----------------
 const dlg = $('#dlgKey');
-const keyLabel = () => { $('#btnKey').textContent = apiKey() ? 'IA : activée' : 'Clé IA'; };
+const keyLabel = () => { $('#btnKey').textContent = (apiKey() ? 'IA : activée' : 'Clé IA') + (exaCfg() ? ' · web' : ''); };
 keyLabel();
-$('#btnKey').onclick = () => { $('#keyIn').value = apiKey() || ''; dlg.showModal(); };
+$('#btnKey').onclick = () => { $('#keyIn').value = apiKey() || ''; $('#exaIn').value = store.get('exaKey') || ''; $('#relaisIn').value = store.get('exaRelais') || ''; dlg.showModal(); };
 $('#keyCancel').onclick = () => dlg.close();
-$('#keyDel').onclick = () => { store.set('claudeKey', null); keyLabel(); dlg.close(); };
-$('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); store.set('claudeKey', v || null); keyLabel(); dlg.close(); if (S && v) { readReglement(true); } };
+$('#keyDel').onclick = () => { ['claudeKey', 'exaKey', 'exaRelais'].forEach(k => store.set(k, null)); keyLabel(); dlg.close(); };
+$('#keySave').onclick = () => {
+  const v = $('#keyIn').value.trim(), avantWeb = exaCfg();
+  store.set('claudeKey', v || null); store.set('exaKey', $('#exaIn').value.trim() || null); store.set('exaRelais', $('#relaisIn').value.trim() || null);
+  keyLabel(); dlg.close();
+  if (S && exaCfg() && !avantWeb) lancerWeb(runId);
+  if (S && v) { readReglement(true); }
+};
 
 // ---------------- Onglets ----------------
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); render(); out.scrollTop = 0; });
@@ -169,7 +177,10 @@ async function run(parcel, label, membres) {
   const b = turf.bbox(parcel); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 });
   status('Collecte des données : urbanisme, risques, relief, cours d\'eau, prix…', 15);
   render();
-  (label ? Promise.resolve(label) : D.reverse(lon, lat)).then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
+  const labelP = label ? Promise.resolve(label) : D.reverse(lon, lat);
+  S.labelP = labelP.catch(() => null);
+  lancerWeb(id);
+  labelP.then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
   const [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr, large, etu] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
     D.coursDeau(lon, lat, 300), D.reliefGrid(parcel), D.dvf(lon, lat), D.batiExistant(parcel), D.cimetieres(parcel), D.patrimoineProche(parcel),
@@ -195,6 +206,19 @@ async function run(parcel, label, membres) {
   recompute();
   status('Données collectées. Lecture du règlement…', 45);
   await readReglement(false);
+}
+
+// Recherche web (Exa) : passe large puis recherches ciblées, sans bloquer l'analyse
+function lancerWeb(id) {
+  const cfg = exaCfg(); if (!cfg || !S) return;
+  const s0 = S, p = S.parcel.properties;
+  S.webEtat = 'en-cours'; S.webErr = null;
+  S.webP = s0.labelP.then(l => rechercheWeb(cfg, {
+    lieu: `${l ? l + ', ' : ''}${(s0.membres?.length || 1) > 1 ? 'parcelles' : 'parcelle'} ${D.refTexte(p)}, commune de ${p.nom_com} (département ${p.code_dep})`,
+    commune: p.nom_com, dep: p.code_dep,
+  }, () => S === s0 ? S : null, t => { if (id === runId && S === s0) { S.webEtat = t; if (S.gpu) render(); } }))
+    .then(w => { if (S !== s0) return; S.web = w; S.webEtat = 'ok'; if (S.gpu) render(); },
+      e => { if (S !== s0) return; S.webEtat = 'erreur'; S.webErr = e.message; if (S.gpu) render(); });
 }
 
 // Périmètre d'attente de projet (L151-41 5°) : codé 05-07 dans le standard CNIG, ce n'est pas un emplacement réservé
@@ -286,6 +310,7 @@ async function readReglement(force) {
 async function finish() {
   const id = runId;
   const key = apiKey();
+  if (key && S.webP && !S.web) { status('Recherche web en cours, Claude attend ses résultats…', 90); await Promise.race([S.webP, new Promise(r => setTimeout(r, 45000))]); if (id !== runId) return; }
   if (key && (!S.synthAI || !S.partiIA)) {
     S.aiState = 'en-cours'; render(); status('Claude relie les constats et raisonne l\'implantation…', 92);
     const doss = dossier();
@@ -334,6 +359,7 @@ function dossier() {
     risques: S.risques,
     ruissellement_relief: S.ruiss && { axe_traverse: S.ruiss.traverse, axe_proche: S.ruiss.axeProche, cuvette_proche: S.ruiss.cuvetteProche },
     etudes_publiques: S.etudes,
+    recherche_web: S.web && { elements: S.web.elements, recherches_ciblees: S.web.recherches.map(r => ({ sujet: r.sujet, resultats: r.resultats.map(x => ({ titre: x.titre, url: x.url, date: x.date, extrait: x.extrait.slice(0, 300) })) })) },
     permis_deposes: S.permis?.ici?.map(x => ({ type: x.type, nature: x.nature, date: x.date, etat: x.etat, logements: x.logements, surface_m2: x.surfHab || x.surfLoc })),
     patrimoine_voisin: S.patrimoine?.map(x => ({ nom: x.nom, protection: x.libelle, distance_m: x.dist })),
     cimetiere_proche: S.cimetieres?.[0] && { distance_m: S.cimetieres[0].dist },
@@ -414,6 +440,18 @@ function vRelecture() {
     <p class="hint">${S.relState === 'annexes' ? 'Lecture des annexes en cours…' : S.relState === 'ia' ? 'Claude relit le dossier…' : `${(S.annexes || []).filter(a => a.lu).length} annexe(s) lue(s) sur ${(S.annexes || []).length}.`}${S.relErr ? ` Relecteur Claude indisponible : ${esc(S.relErr)}` : ''}${!apiKey() ? ' Avec une clé Claude, un relecteur IA croise aussi tout le dossier.' : ''}</p></div>`;
 }
 
+function vWeb() {
+  if (!exaCfg() && !S.web) return `<div class="card"><h2>Recherche web</h2><p class="hint" style="margin:0">Avec une clé Exa et l'adresse de votre relais (bouton « Clé IA »), l'outil cherche aussi sur le web ce qui touche cette adresse : presse locale, études, projets de la commune, délibérations.</p></div>`;
+  const w = S.web;
+  if (!w) return `<div class="card"><h2>Recherche web</h2><p class="${S.webEtat === 'erreur' ? 'err' : 'load'}" style="margin:0">${S.webEtat === 'erreur' ? `Recherche web indisponible : ${esc(S.webErr)}` : esc(S.webEtat || 'Recherche web…')}</p></div>`;
+  const lien = u => { try { return `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(new URL(u).hostname.replace(/^www\./, ''))}</a>`; } catch { return esc(u); } };
+  const ciblees = w.recherches.filter(r => r.resultats.length);
+  return `<div class="card"><h2>Recherche web : ${w.elements.length} élément(s) <span class="tag">Exa · ${w.duree} s · ${fmt(w.cout, 3)} $</span></h2>
+    ${w.elements.map(e => `<div class="f info"><div class="t">${esc(e.constat)}</div>${e.impact_projet ? `<div class="p">${esc(e.impact_projet)}</div>` : ''}<div class="s">${esc(e.categorie)} · ${lien(e.source_url)}</div></div>`).join('') || '<p class="empty">Rien de propre à cette adresse dans la recherche large.</p>'}
+    ${ciblees.length ? `<h3 style="margin:12px 0 4px;font-size:15px">Recherches ciblées</h3>${ciblees.map(r => `<div style="margin-bottom:8px"><b style="font-size:14px">${esc(r.sujet)}</b>${r.resultats.map(x => `<div class="f info"><div class="t"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.titre)}</a>${x.date ? ` <span class="hint">(${esc(x.date)})</span>` : ''}</div>${x.extrait ? `<div class="d">« ${esc(x.extrait.slice(0, 300))} »</div>` : ''}</div>`).join('')}</div>`).join('')}` : ''}
+    <p class="hint" style="margin:6px 0 0">Résultats du web, à vérifier dans la source. Les servitudes officielles viennent du Géoportail de l'urbanisme, plus haut.</p></div>`;
+}
+
 function rulesBadge() {
   return ({ 'attente': 'en attente', 'pdf': 'lecture du PDF…', 'ia': 'Claude lit le règlement…', 'ok-ia': 'lues par Claude, avec articles', 'ok-motifs': 'lues par mots-clés, à vérifier', 'rnu': "règles nationales (RNU)", 'cc': 'carte communale : règles nationales (RNU)', 'pas-de-zone': 'pas de zone trouvée, valeurs par défaut', 'pas-de-pdf': 'règlement introuvable, valeurs par défaut', 'zone-introuvable': 'zone absente du PDF, valeurs par défaut', 'erreur': 'erreur de lecture, valeurs par défaut' })[S.rulesState] || S.rulesState;
 }
@@ -457,6 +495,7 @@ function vContraintes() {
   const r = S.risques;
   return `
   ${Object.entries(groups).map(([d, l]) => `<div class="card"><h2>${esc(d)}</h2>${l.map(fItem).join('')}</div>`).join('')}
+  ${vWeb()}
   ${vPermis()}
   ${vAnnexes()}
   <div class="card"><h2>Données brutes</h2><dl class="kv">
