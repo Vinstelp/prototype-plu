@@ -10,6 +10,12 @@ Ces principes guident toute évolution de la collecte d'informations : APIs publ
 4. **Mais un socle commun existe.** Certaines informations reviennent sur presque toutes les parcelles : document d'urbanisme, risques, patrimoine, permis, prix, études locales. Les chercher de façon fixe est plus fiable et moins cher que de laisser une IA les redécouvrir à chaque fois.
 5. **On ne vise pas 100 %.** L'objectif est de couvrir le plus de cas possible avec un socle solide, plus une recherche ouverte qui rattrape une bonne part du reste.
 
+## La cible : un agent qui raisonne au-delà du code
+
+- D'après son fondateur (version officielle), ELI fonctionne avec un agent orchestrateur qui lance des sous-agents chargés de collecter l'information à droite et à gauche.
+- Notre cible est comparable, en plus simple : un **agent Claude** (Claude Platform, modèle Opus ou Sonnet) qui reçoit tout ce que notre code a déjà collecté (cadastre, zonage, règles, risques, recherche web), puis raisonne librement : « on a vu X, donc il faut aller chercher Y ». Il va chercher des informations que le code ne prévoit pas, en suivant sa propre réflexion, comme le fait Claude dans les sessions de développement.
+- Le code fait le socle, fiable et peu coûteux ; l'agent fait la découverte et le raisonnement. Ce que l'agent trouve d'utile et de récurrent alimente ensuite le socle (voir la règle 2).
+
 ## Les règles qui en découlent
 
 ### 1. Un socle prédéfini, plus une part de découverte permanente
