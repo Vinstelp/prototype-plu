@@ -136,10 +136,9 @@ export async function rechercheWeb(cfg, ctx, getS, onEtape) {
 // Pour chaque trou, une recherche Exa ciblée avec un schéma de réponse ; les valeurs reviennent marquées « lu sur le web ».
 const NUM = d => ({ type: 'number', description: `${d} ; -1 si les sources ne le disent pas` });
 const SCH_REGLES = {
-  type: 'object', required: ['zone_trouvee', 'vocation', 'logements_autorises', 'hauteur_m', 'emprise_pct', 'recul_voie_m', 'recul_limites_m', 'stationnement_par_logement', 'logement_social_pct', 'resume', 'sources'],
+  type: 'object', required: ['zone_trouvee', 'logements_autorises', 'hauteur_m', 'emprise_pct', 'recul_voie_m', 'recul_limites_m', 'stationnement_par_logement', 'logement_social_pct', 'resume', 'sources'],
   properties: {
     zone_trouvee: { type: 'boolean', description: 'true seulement si une source donne le règlement de cette zone précise du PLU de cette commune' },
-    vocation: { type: 'string', description: 'Vocation de la zone en quelques mots' },
     logements_autorises: { type: 'string', enum: ['oui', 'sous conditions', 'non', 'inconnu'] },
     hauteur_m: NUM('Hauteur maximale des constructions en mètres'),
     emprise_pct: NUM("Emprise au sol maximale en %, 0 si elle n'est pas réglementée"),
@@ -147,7 +146,7 @@ const SCH_REGLES = {
     recul_limites_m: NUM('Recul minimal aux limites séparatives en mètres, 0 si implantation sur limite autorisée'),
     stationnement_par_logement: NUM('Places de stationnement exigées par logement'),
     logement_social_pct: NUM('Part de logements sociaux imposée en %'),
-    resume: { type: 'string', description: 'Les règles clés de la zone en 2 ou 3 phrases, avec les conditions' },
+    resume: { type: 'string', description: 'Vocation de la zone, puis ses règles clés en 2 ou 3 phrases, avec les conditions' },
     sources: { type: 'array', items: { type: 'string' }, description: 'URL des pages utilisées' },
   },
 };
@@ -211,6 +210,6 @@ export function reglesDuWeb(rules, trou) {
   const put = (k, v, min, max) => { if (typeof v === 'number' && v >= min && v <= max && /défaut|valeur type/i.test(r[k + 'Source'] || '')) { r[k] = v; r[k + 'Source'] = src; n++; } };
   put('hauteur', o.hauteur_m, 3, 80); put('ces', o.emprise_pct, 0, 100); put('reculVoie', o.recul_voie_m, 0, 40); put('reculLimites', o.recul_limites_m, 0, 30);
   put('stationnement', o.stationnement_par_logement, 0, 4); put('logementSocial', o.logement_social_pct, 0, 100);
-  if (o.logements_autorises === 'non') (r.notes = [...(r.notes || [])]).push(`D'après le web, la zone n'autorise pas les logements (${o.vocation}) : à vérifier.`);
+  if (o.logements_autorises === 'non') (r.notes = [...(r.notes || [])]).push(`D'après le web, la zone n'autorise pas les logements (${(o.resume || '').slice(0, 80)}) : à vérifier.`);
   return n || o.logements_autorises === 'non' ? r : null;
 }

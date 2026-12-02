@@ -78,7 +78,7 @@ export function urbainRules(rules, existant) {
   const med = hs.length ? hs[Math.floor(hs.length / 2)] : null;
   const H = med ? Math.min(30, Math.max(9, Math.round(med))) : 15;
   const r = { ...rules };
-  const def = k => /^Valeur par défaut/.test(r[k + 'Source'] || '') || /défaut/.test(r[k + 'Source'] || '') && !/Lu |Article|p\. \d/.test(r[k + 'Source'] || '');
+  const def = k => /^Valeur par défaut|à remplacer/.test(r[k + 'Source'] || '') || /défaut/.test(r[k + 'Source'] || '') && !/Lu |Article|p\. \d/.test(r[k + 'Source'] || '');
   const tag = ' (tissu urbain dense, valeur type à vérifier dans le règlement)';
   if (def('hauteur')) { r.hauteur = H; r.hauteurSource = `Hauteur des immeubles voisins : ${med ? `médiane ${String(Math.round(med * 10) / 10).replace('.', ',')} m sur ${hs.length} bâtiments (BD TOPO)` : 'non mesurée, 15 m retenus'}${tag}`; }
   if (def('ces')) { r.ces = 0; r.cesSource = `Emprise non limitée${tag}`; }

@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796208520';
+import { askClaude } from './rules.js?v=1796208720';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -193,7 +193,7 @@ export function analyse(ctx) {
   for (const t of risques.techno || []) {
     const ici = /existant|concern|pr[ée]sent/i.test(t.adresse || '') && !/non concern|inexistant|absent/i.test(t.adresse || '');
     if (/pollution|sol/i.test(t.libelle)) add('Risques', ici ? 'mineur' : 'info', `Pollution des sols : ${ici ? 'site connu à cette adresse ou tout près' : 'sites connus sur la commune'}`, `${t.libelle} : ${t.adresse || t.commune || ''}. Ancienne activité industrielle ou artisanale (BASIAS, BASOL, secteurs d'information sur les sols).`, 'Géorisques, rapport « mes risques »', ici ? "Commander un diagnostic de pollution (étude historique puis sondages) avant l'offre, et budgéter l'évacuation des terres." : '');
-    else if (/canalisation|mati[eè]res dangereuses/i.test(t.libelle)) add('Risques', ici ? 'majeur' : 'info', `Canalisation de matières dangereuses ${ici ? 'à proximité du terrain' : 'sur la commune'}`, `${t.libelle} : ${t.adresse || t.commune || ''}. Gaz ou hydrocarbures sous pression : servitude d'utilité publique avec des distances où les immeubles sont limités.`, 'Géorisques, rapport « mes risques »', ici ? "Demander à l'exploitant la bande d'effets et vérifier la servitude I1 ou I3 au Géoportail." : '');
+    else if (/canalisation|mati[eè]res dangereuses/i.test(t.libelle)) add('Risques', ici ? 'mineur' : 'info', `Canalisation de matières dangereuses ${ici ? 'à proximité du terrain' : 'sur la commune'}`, `${t.libelle} : ${t.adresse || t.commune || ''}. Gaz ou hydrocarbures sous pression : servitude d'utilité publique avec des distances où les immeubles sont limités.`, 'Géorisques, rapport « mes risques »', ici ? "Demander à l'exploitant la bande d'effets et vérifier la servitude I1 ou I3 au Géoportail." : '');
     else if (/ICPE|install|industri|seveso|nucl[ée]aire|technolog/i.test(t.libelle) && ici) add('Risques', /seveso|PPRT|nucl/i.test(t.libelle) ? 'majeur' : 'mineur', `${t.libelle} à proximité`, `Statut à l'adresse : ${t.adresse}.`, 'Géorisques, rapport « mes risques »', "Vérifier le périmètre de danger (PPRT) et les nuisances.");
   }
   if (gpu.littoral) add('Règlement', 'majeur', 'Commune littorale : loi Littoral', "L'urbanisation nouvelle doit se faire en continuité des agglomérations et villages ; dans la bande des 100 m du rivage hors zone urbanisée, toute construction est interdite ; dans les espaces proches du rivage, l'extension doit rester limitée.", 'API Carto, communes littorales', "Situer le terrain par rapport au rivage (bande des 100 m, espaces proches) et à l'enveloppe urbaine existante.");
@@ -239,7 +239,7 @@ export function analyse(ctx) {
     if (rules.ces > 0 && !/défaut|valeur type/i.test(rules.cesSource || '') && ex.emprise > parcelArea * rules.ces / 100 * 1.02) add('Existant', 'majeur', "Le bâti existant dépasse l'emprise autorisée",
       `${fmt(ex.emprise)} m² au sol aujourd'hui pour ${fmt(parcelArea * rules.ces / 100)} m² autorisés (${rules.ces} %). Une reconstruction devrait être plus petite au sol.`, 'BD TOPO + règlement (emprise)',
       "Garder le bâtiment et le réhabiliter ou le surélever : les travaux qui n'aggravent pas l'écart à la règle restent possibles. Une démolition-reconstruction perd ce droit acquis.");
-    if (best && best.sdp < ex.sdp * 0.95) add('Existant', 'majeur', 'Démolir pour reconstruire ferait perdre de la surface',
+    if (best && best.sdp < ex.sdp * 0.95) add('Existant', occupe || psmv ? 'mineur' : 'majeur', 'Démolir pour reconstruire ferait perdre de la surface',
       `Le meilleur scénario neuf donne environ ${fmt(best.sdp)} m² de plancher, contre environ ${fmt(ex.sdp)} m² existants.`, 'Moteur d\'implantation + BD TOPO',
       'Étudier la réhabilitation, la surélévation ou le changement de destination plutôt que la démolition.');
     else if (best) add('Existant', 'info', 'Le neuf permettrait plus que l\'existant', `Environ ${fmt(best.sdp)} m² en neuf contre ${fmt(ex.sdp)} m² aujourd'hui, soit ${fmt(best.sdp - ex.sdp)} m² de plus, démolition comprise.`, 'Moteur d\'implantation + BD TOPO', 'Chiffrer la démolition et le relogement éventuel des occupants dans le bilan.');

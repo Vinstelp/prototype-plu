@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796208520';
-import * as Geo from './geo.js?v=1796208520';
-import * as R from './rules.js?v=1796208520';
-import * as A from './analysis.js?v=1796208520';
-import * as RL from './relecture.js?v=1796208520';
-import { reportHTML } from './report.js?v=1796208520';
-import * as PA from './parti.js?v=1796208520';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796208520';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796208520';
+import * as D from './data.js?v=1796208720';
+import * as Geo from './geo.js?v=1796208720';
+import * as R from './rules.js?v=1796208720';
+import * as A from './analysis.js?v=1796208720';
+import * as RL from './relecture.js?v=1796208720';
+import { reportHTML } from './report.js?v=1796208720';
+import * as PA from './parti.js?v=1796208720';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796208720';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb } from './web.js?v=1796208720';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -513,7 +513,7 @@ function vTrous() {
     if (t.cle === 'regles') {
       if (!o.zone_trouvee) return '<div class="d">Rien de fiable trouvé sur le web pour cette zone : les valeurs restent à saisir.</div>';
       const v = (x, u) => typeof x === 'number' && x >= 0 ? `${fmt(x, 1)}${u}` : '—';
-      return `<div class="d">${esc(o.resume || '')}</div><div class="d">Vocation : ${esc(o.vocation || '—')} · logements : ${esc(o.logements_autorises || '—')} · hauteur ${v(o.hauteur_m, ' m')} · emprise ${o.emprise_pct === 0 ? 'non réglementée' : v(o.emprise_pct, ' %')} · recul rue ${v(o.recul_voie_m, ' m')} · limites ${v(o.recul_limites_m, ' m')} · stationnement ${v(o.stationnement_par_logement, '/logt')} · social ${v(o.logement_social_pct, ' %')}</div><div class="p">Reprises dans l'onglet Règles là où rien n'avait été lu, marquées « lu sur le web ».</div>`;
+      return `<div class="d">${esc(o.resume || '')}</div><div class="d">Logements : ${esc(o.logements_autorises || '—')} · hauteur ${v(o.hauteur_m, ' m')} · emprise ${o.emprise_pct === 0 ? 'non réglementée' : v(o.emprise_pct, ' %')} · recul rue ${v(o.recul_voie_m, ' m')} · limites ${v(o.recul_limites_m, ' m')} · stationnement ${v(o.stationnement_par_logement, '/logt')} · social ${v(o.logement_social_pct, ' %')}</div><div class="p">Reprises dans l'onglet Règles là où rien n'avait été lu, marquées « lu sur le web ».</div>`;
     }
     return `<div class="d"><b>${esc(o.reponse || 'inconnu')}</b> : ${esc(o.explication || '')}</div>`;
   };
