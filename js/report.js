@@ -1,10 +1,10 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796235344';
-import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796235344';
-import { lectureBilans } from './analysis.js?v=1796235344';
-import { axeTexte } from './parti.js?v=1796235344';
+import { SOURCES, refTexte } from './data.js?v=1796235915';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796235915';
+import { lectureBilans } from './analysis.js?v=1796235915';
+import { axeTexte } from './parti.js?v=1796235915';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -195,6 +195,19 @@ export function reportHTML(S, level, img, h) {
         ${S.permis?.ici?.length ? `<ul>${S.permis.ici.map(x => `<li>${esc(x.type || '')} ${esc(x.nature.toLowerCase())}, ${esc(x.date || '')}, ${esc(x.etat)} <span class="src">n° ${esc(x.numero || '')}</span></li>`).join('')}</ul>` : `<p>${S.permis?.erreur ? 'Sitadel indisponible.' : 'Aucune sur la parcelle depuis 2013 (Sitadel).'}</p>`}
         ${img ? `<img src="${img}" alt="Carte de la parcelle">` : ''}</div>
     </div>`);
+
+  // ---- Vérification par l'agent IA (si elle a été faite) ----
+  const ag = S.agent?.resultat;
+  if (ag) {
+    const lienS = s => esc(s || '');
+    html += page('Vérification par l\'agent IA', `
+    <div class="rp-cle"><b>${esc(ag.verdict || '')}${ag.verdict_change ? ' (verdict corrigé par l\'agent)' : ''}</b>, confiance ${esc(ag.confiance || '?')}. ${esc(ag.resume || '')}</div>
+    ${ag.capacite?.programme ? `<p><b>Capacité retenue :</b> ${esc(ag.capacite.programme)} <span class="src">${esc(ag.capacite.base || '')}${ag.capacite.detail ? ' : ' + esc(ag.capacite.detail) : ''}</span></p>` : ''}
+    ${ag.corrections?.length ? `<h3>Ce que l'agent a corrigé</h3><table class="rp-t2"><tr><th>Donnée</th><th>Le site disait</th><th>Vérifié</th></tr>${ag.corrections.map(c => `<tr><td>${esc(c.donnee)}</td><td>${esc(c.valeur_site)}</td><td><b>${esc(c.valeur_verifiee)}</b> <span class="src">${lienS(c.source)}</span></td></tr>`).join('')}</table>` : '<p>Aucune donnée du dossier n\'a dû être corrigée.</p>'}
+    ${ag.ajouts?.length ? `<h3>Ce que l'agent a trouvé en plus</h3><ul>${ag.ajouts.map(c => `<li><b>${esc(c.sujet)}</b> : ${esc(c.constat)} ${esc(c.consequence || '')} <span class="src">${lienS(c.source)}</span></li>`).join('')}</ul>` : ''}
+    ${ag.a_faire?.length ? `<h3>Prochaines démarches</h3><ol>${ag.a_faire.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+    ${ag.verifications?.length ? `<h3>Faits vérifiés</h3><table class="rp-t2"><tr><th>Point</th><th>Statut</th><th>Détail</th></tr>${ag.verifications.map(v => `<tr><td>${esc(v.point)}</td><td>${esc(v.statut)}</td><td>${esc(v.detail)} <span class="src">${lienS(v.source)}</span></td></tr>`).join('')}</table>` : ''}`);
+  }
 
   // ---- Page 5 : bilan, relecture, sources ----
   const b = S.bilan;

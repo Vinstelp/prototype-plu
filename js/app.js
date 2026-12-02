@@ -1,12 +1,12 @@
-import * as D from './data.js?v=1796235344';
-import * as Geo from './geo.js?v=1796235344';
-import * as R from './rules.js?v=1796235344';
-import * as A from './analysis.js?v=1796235344';
-import * as RL from './relecture.js?v=1796235344';
-import { reportHTML, tableauBilans } from './report.js?v=1796235344';
-import * as PA from './parti.js?v=1796235344';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796235344';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796235344';
+import * as D from './data.js?v=1796235915';
+import * as Geo from './geo.js?v=1796235915';
+import * as R from './rules.js?v=1796235915';
+import * as A from './analysis.js?v=1796235915';
+import * as RL from './relecture.js?v=1796235915';
+import { reportHTML, tableauBilans } from './report.js?v=1796235915';
+import * as PA from './parti.js?v=1796235915';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796235915';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796235915';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -108,12 +108,25 @@ async function confirmerClic(lon, lat) {
   if (!p) { status('Aucune parcelle cadastrale ici (voirie ou domaine public ?).'); return; }
   src('parcel').setData(p);
   { const b = turf.bbox(p); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 }); } // zoom sur la parcelle, sans rien lancer
-  status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)} sélectionnée. Lancer l'analyse ? Elle déclenche ${COUT_WEB}. <button id="clicOk">Analyser cette parcelle</button> <button class="ghost" id="clicNon">Annuler</button>`);
+  status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)} sélectionnée. <button id="clicOk">Analyser</button> <button id="clicAgent">Analyser avec l'agent IA</button> <button class="ghost" id="clicNon">Annuler</button><br><span style="font-size:12px">Analyser : ${COUT_WEB}. Avec l'agent : ${COUT_AGENT} de plus.</span>`);
   $('#clicOk').onclick = () => { clicId++; run(p, null); };
+  $('#clicAgent').onclick = () => { clicId++; run(p, null, null, { agent: true }); };
   $('#clicNon').onclick = () => { clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Sélection annulée : l\'analyse affichée est inchangée.' : 'Sélection annulée.'); };
 }
 let clicId = 0;
 let busyClick = false;
+// Confirmation avant toute analyse lancée depuis la recherche : on montre la parcelle et ce que ça coûte
+async function demander(p, agent) {
+  await mapReady;
+  const n = ++clicId;
+  src('parcel').setData(p);
+  { const b = turf.bbox(p); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 }); }
+  status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)}. ${agent ? `Analyse avec l'agent IA : ${COUT_WEB}, plus ${COUT_AGENT}.` : `Analyse : ${COUT_WEB}.`} <button id="goOk">Lancer</button> <button class="ghost" id="goNon">Annuler</button>`);
+  return new Promise(r => {
+    $('#goOk').onclick = () => { if (n === clicId) { clicId++; r(true); } else r(false); };
+    $('#goNon').onclick = () => { clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Annulé : l\'analyse affichée est inchangée.' : 'Annulé.'); r(false); };
+  });
+}
 
 // ---------------- Recherche ----------------
 const sugg = $('#sugg'); let tmr, items = [], sel = -1;
@@ -145,10 +158,10 @@ $('#q').addEventListener('keydown', e => {
   if (e.key === 'Escape') sugg.hidden = true;
 });
 sugg.addEventListener('mousedown', e => { const li = e.target.closest('li'); if (li) pick(items[+li.dataset.i]); });
-function pick(f, tape) {
+function pick(f, tape, agent = false) {
   sugg.hidden = true; $('#q').value = f.properties.label;
   if (f.properties.type === 'municipality') return communeSeule(f);
-  analyseAt(...f.geometry.coordinates, f.properties.label, tape ? D.confianceAdresse(tape, f) : null);
+  analyseAt(...f.geometry.coordinates, f.properties.label, tape ? D.confianceAdresse(tape, f) : null, agent);
 }
 // Une commune seule ne désigne pas un terrain : on centre la carte et on demande de cliquer la parcelle
 function communeSeule(f) {
@@ -164,7 +177,8 @@ function candidats(v, fs, raisons) {
 }
 $('#f').addEventListener('submit', async e => {
   e.preventDefault(); sugg.hidden = true;
-  const v = $('#q').value.trim(); if (!v) return;
+  const agent = e.submitter?.value === 'agent';
+  const v = $('#q').value.trim(); if (!v) { status(agent ? 'Tapez d\'abord une adresse ou une référence cadastrale, ou cliquez la parcelle sur la carte.' : ''); return; }
   try {
     const ref = refParse(v);
     if (ref) {
@@ -172,13 +186,15 @@ $('#f').addEventListener('submit', async e => {
       const ps = await Promise.all(ref.numeros.map(n => D.parcelByRef(ref.insee, ref.section, n)));
       const manque = ref.numeros.filter((n, i) => !ps[i]);
       if (manque.length) throw new Error(`Parcelle${manque.length > 1 ? 's' : ''} introuvable${manque.length > 1 ? 's' : ''} : section ${ref.section.replace(/^0+/, '')} n° ${manque.map(n => parseInt(n, 10)).join(', ')}`);
-      return run(D.fusion(ps), null, ps);
+      const pf = D.fusion(ps);
+      if (!await demander(pf, agent)) return;
+      return run(pf, null, ps, { agent });
     }
     const fs = await D.geocode(v, 6); if (!fs.length) throw new Error('Adresse introuvable');
     const c = D.confianceAdresse(v, fs[0]);
     if (c.commune && fs.filter(f => f.properties.type !== 'municipality').length === 0) return communeSeule(fs[0]);
     if (!c.sur || c.commune) return candidats(v, fs, c.raisons);
-    pick(fs[0], v);
+    pick(fs[0], v, agent);
   } catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
 });
 
@@ -191,12 +207,13 @@ function status(html, pct) {
 }
 
 // ---------------- Pipeline ----------------
-async function analyseAt(lon, lat, label, conf) {
+async function analyseAt(lon, lat, label, conf, agent = false) {
   status('Recherche de la parcelle…');
   try {
     const p = await D.parcelAt(lon, lat, label ? 40 : 0); if (!p) throw new Error('Aucune parcelle cadastrale ici (voirie ou domaine public ?)');
     const approx = !turf.booleanPointInPolygon([lon, lat], p);
-    const pr = run(p, label);
+    if (!await demander(p, agent)) return;
+    const pr = run(p, label, null, { agent });
     if (approx) S.approx = true;
     if (conf?.raisons?.length) S.adresseDoute = conf.raisons;
     await pr;
@@ -213,7 +230,7 @@ async function ajouterParcelle(lon, lat) {
     const nv = k >= 0 ? m.filter((_, i) => i !== k) : [...m, p];
     if (!nv.length) return;
     if (nv.some(x => x.properties.code_insee !== nv[0].properties.code_insee)) throw new Error('Parcelle dans une autre commune');
-    run(D.fusion(nv), S.label, nv, { web: false }); S.ajout = true;
+    run(D.fusion(nv), S.label, nv, { web: false, agent: S.avecAgent }); S.ajout = true;
   } catch (err) { status(`<span class="err">${esc(err.message)}</span>`); }
 }
 
@@ -230,6 +247,7 @@ async function run(parcel, label, membres, opts = {}) {
   render();
   const labelP = label ? Promise.resolve(label) : D.reverse(lon, lat);
   S.labelP = labelP.catch(() => null);
+  S.avecAgent = !!opts.agent;
   S.webDiffere = opts.web === false; // ajout de parcelles : la recherche web attend « Terminer la sélection »
   if (!S.webDiffere) lancerWeb(id);
   labelP.then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
@@ -434,6 +452,7 @@ async function finish() {
   if (id !== runId) return;
   status(`Analyse et relecture terminées en ${Math.round((new Date() - S.startedAt) / 1000)} s.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''}`);
   journaliser(S);
+  if (S.avecAgent && !S.agent && !S.webDiffere) lancerAgent(true);
 }
 
 // Agent relecteur : lit les annexes, puis (avec clé) fait relire tout le dossier par Claude
@@ -457,9 +476,7 @@ async function relire(id, key) {
 const COUT_AGENT = "environ 1 à 3 $ (plafond 3 $), et quelques minutes";
 function vAgent() {
   const A_ = S.agent;
-  if (!A_) return `<div class="card"><h2>Vérification par l'agent IA</h2>
-    <p style="margin:0 0 8px;font-size:14px">Un agent Claude reprend tout le dossier, vérifie chaque fait aux sources officielles (zonage sur toute la parcelle, OAP, règlement, risques), corrige ce qui est faux et va chercher ce qui manque. Coût : ${COUT_AGENT}.</p>
-    <button id="btnAgent">Faire vérifier par l'agent</button></div>`;
+  if (!A_) return '';
   const r = A_.resultat;
   if (!r) return `<div class="card"><h2>Vérification par l'agent IA <span class="tag">${esc(A_.statut)}</span></h2>
     ${A_.erreur ? `<p class="err">${esc(A_.erreur)}</p>` : `<p class="hint" style="margin:0 0 6px">${A_.nb || 0} étape(s)${A_.cout != null ? ` · ${fmt(A_.cout, 2)} $` : ''}. L'agent travaille, vous pouvez continuer à lire.</p>`}
@@ -485,11 +502,15 @@ async function relaisPost(chemin, corps) {
   return j;
 }
 
+// Lancé par « Analyser avec l'agent IA » (le coût a été confirmé avant l'analyse)
 async function lancerAgent() {
   if (!S || S.agent) return;
-  if (!confirm(`Lancer la vérification par l'agent IA ?\n\nCoût : ${COUT_AGENT}.`)) return;
   const id = runId, sess = S;
   S.ia = true; S.agent = { statut: 'préparation' }; render();
+  // L'agent doit recevoir tout ce qu'on a collecté : on attend la recherche web et les recherches ciblées (2 min au plus)
+  status('Préparation du dossier pour l\'agent IA…', 96);
+  await Promise.race([Promise.allSettled([S.webP, S.trousP].filter(Boolean)), new Promise(r => setTimeout(r, 120000))]);
+  if (id !== runId) return;
   // 1. lecture du règlement et synthèse par Claude (via le relais), pour donner à l'agent le meilleur dossier
   try { await readReglement(true); } catch {}
   if (id !== runId) return;
@@ -497,12 +518,27 @@ async function lancerAgent() {
   try {
     const d = { ...dossier(), geometrie_parcelle: arrondi(sess.parcel.geometry), insee: sess.parcel.properties.code_insee, section: sess.parcel.properties.section, numeros: sess.parcel.properties.numeros || [sess.parcel.properties.numero],
       zones_sur_parcelle: (sess.gpu.zonesParcelle || []).map(z => ({ zone: z.libelle, type: z.typezone, libelle: z.libelong, surface_m2: Math.round(z.aire), part_pct: Math.round(100 * z.part) })),
-      oap: sess.oap || null, pieces_plu: pieces(), reglement_url: sess.reglementUrl || null };
+      oap: sess.oap || null, pieces_plu: pieces(), reglement_url: sess.reglementUrl || null,
+      synthese_du_site: (s => s && { verdict: s.verdict, synthese: s.synthese, conseils: s.conseils, verifications: s.verifications })(sess.synthAI || sess.synth),
+      bilans_par_scenario: (sess.bilans || []).map((b, i) => b && { scenario: sess.picks[i]?.label, typologie: b.typo, logements: b.nbLog, prix_vente_m2: b.prixNeuf, source_prix: b.prixSource, ca_ht: Math.round(b.caHT), prix_terrain_max: Math.round(b.prixTerrain), alerte: b.alerte || null }),
+      lotissement: sess.lotissement && { lots: sess.lotissement.nbLots, surface_lot_m2: Math.round(sess.lotissement.surfLot), prix_lot: Math.round(sess.lotissement.prixLot), prix_terrain_max: Math.round(sess.lotissement.prixTerrain) },
+      relecture_automatique: sess.relIA || sess.controles || null,
+      rapport_complet: texteRapport(sess) };
     const r = await relaisPost('/agent/start', { dossier: d, resume: resumeLog(sess) });
     sess.agent = { statut: 'en cours', session: r.session };
     render();
     suivreAgent(sess);
   } catch (e) { sess.agent = { statut: 'erreur', erreur: e.message }; render(); }
+}
+// Le rapport complet, tel que le client le recevrait, en texte (sans nom de client ni de société : il part au journal)
+function texteRapport(s) {
+  try {
+    const html = reportHTML(s, 'pro', null, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: '', emetteur: '' })
+      .replace(/<(style|script|svg)[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<\/(p|li|tr|h\d|div|section|table|ol|ul)>|<br\s*\/?>/gi, '\n').replace(/<\/t[dh]>/gi, ' | ');
+    const txt = new DOMParser().parseFromString(html, 'text/html').body.textContent;
+    return txt.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').replace(/\n{2,}/g, '\n').trim().slice(0, 90000);
+  } catch (e) { return `rapport indisponible : ${e.message}`; }
 }
 async function suivreAgent(sess) {
   for (let i = 0; i < 240; i++) { // jusqu'à 40 minutes
@@ -823,20 +859,15 @@ function vBilan() {
 
 function vRapport() {
   return `<div class="card"><h2>Rapport de faisabilité</h2>
-    <p style="margin:0 0 10px;font-size:14px">Chaque rapport s'ouvre sur une note d'une page pour le client (chiffres clés, constats, priorités), suivie de la planche dessinée. Le nom du client et de votre société restent en mémoire dans ce navigateur. ${S.partiIA ? 'Le raisonnement a été fait par Claude.' : apiKey() ? (S.partiErr ? `Claude n'a pas pu raisonner (${esc(S.partiErr)}) : raisonnement par règles.` : 'Claude raisonne l\'implantation…') : 'Sans clé IA, le raisonnement est fait par des règles simples. Ajoutez une clé pour un raisonnement plus fin.'}</p>
+    <p style="margin:0 0 10px;font-size:14px">Le rapport complet : note de synthèse pour le client, planche dessinée, avis et parti d'aménagement, volumétrie et scénarios, règles et contraintes avec parades, bilan promoteur de chaque scénario, ${S.agent?.resultat ? 'vérification par l\'agent IA, ' : ''}relecture et sources. Le nom du client et de votre société restent en mémoire dans ce navigateur.</p>
     <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px">
       <input id="client" placeholder="Nom du client" value="${esc(lire('plu_client'))}" style="flex:1 1 160px"><input id="emetteur" placeholder="Votre société (en-tête)" value="${esc(lire('plu_emetteur'))}" style="flex:1 1 160px">
     </div>
     <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:8px">
-      <select id="lvl"><option value="planche">Planche seule (1 page)</option><option value="decouverte" selected>Note de découverte, offerte (2 pages)</option><option value="scan">Étude de faisabilité (5 pages)</option><option value="pro">Étude Pro avec bilan (6 pages)</option></select>
       <button id="btnPrint">Imprimer / PDF</button><button id="btnApercu" class="ghost">Aperçu</button>
     </div>
-    <ul class="l" style="margin-top:12px">
-      <li><b>Planche</b> : plan des contraintes, enveloppe 3D, scénarios, vigilance, éléments à transmettre.</li>
-      <li><b>Note de découverte</b> : une note d'une page (chiffres clés, constats principaux, lecture volumétrique, priorités, ce que la note ne comprend pas) suivie de la planche. C'est la version à offrir.</li>
-      <li><b>Étude de faisabilité</b> : en plus, l'avis et le parti d'aménagement, la volumétrie et les scénarios comparés, les règles et contraintes avec parades.</li>
-      <li><b>Étude Pro</b> : en plus, le bilan promoteur de chaque scénario (prix DVF, construction, VRD, charge foncière).</li>
-    </ul><div id="apercu"></div></div>`;
+    ${S.agent && !S.agent.resultat ? '<p class="hint" style="margin:8px 0 0">L\'agent IA vérifie encore le dossier : sa vérification s\'ajoutera au rapport quand il aura fini.</p>' : ''}
+    <div id="apercu"></div></div>`;
 }
 
 function bind() {
@@ -844,22 +875,35 @@ function bind() {
   out.querySelectorAll('[data-bilan]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); S.bilanP[i.dataset.bilan] = isNaN(v) ? undefined : v; recompute(); });
   out.querySelectorAll('[data-scen]').forEach(b => b.onclick = () => { S.selIdx = +b.dataset.scen; S.selManuel = true; recompute(); });
   $('#btnRead')?.addEventListener('click', () => readReglement(false).then(() => {}));
-  $('#btnAgent')?.addEventListener('click', lancerAgent);
   $('#btnAjout')?.addEventListener('click', () => {
     S.ajout = !S.ajout;
     // Fin de la sélection : la recherche web part une seule fois, sur le terrain complet
-    if (!S.ajout && S.webDiffere) { S.webDiffere = false; lancerWeb(runId); if (S.rulesState !== 'attente' && S.rulesState !== 'pdf') lancerTrous(runId); }
+    if (!S.ajout && S.webDiffere) { S.webDiffere = false; lancerWeb(runId); if (S.rulesState !== 'attente' && S.rulesState !== 'pdf') { lancerTrous(runId); if (S.avecAgent && !S.agent) lancerAgent(true); } }
     render();
   });
   for (const [id, k] of [['#client', 'plu_client'], ['#emetteur', 'plu_emetteur']]) $(id)?.addEventListener('change', e => { try { localStorage.setItem(k, e.target.value.trim()); } catch {} });
   $('#btnApercu')?.addEventListener('click', async () => {
     await plancheCSS();
     $('#apercu').className = 'pl-apercu';
-    $('#apercu').innerHTML = reportHTML(S, $('#lvl').value, null, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: lire('plu_client'), emetteur: lire('plu_emetteur') });
+    $('#apercu').innerHTML = reportHTML(S, 'pro', null, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: lire('plu_client'), emetteur: lire('plu_emetteur') });
   });
   $('#btnPrint')?.addEventListener('click', () => {
     let img = null; try { img = map.getCanvas().toDataURL('image/jpeg', 0.85); } catch {}
-    $('#report').innerHTML = reportHTML(S, $('#lvl').value, img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: lire('plu_client'), emetteur: lire('plu_emetteur') });
+    $('#report').innerHTML = reportHTML(S, 'pro', img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: lire('plu_client'), emetteur: lire('plu_emetteur') });
     plancheCSS().then(() => window.print());
   });
+}
+
+// ---------------- Largeur du panneau de gauche (glisser le bord droit) ----------------
+{
+  const h = $('#resize'), MIN = 360, MAX = () => Math.max(MIN, window.innerWidth - 320);
+  const poser = w => { w = Math.round(Math.min(MAX(), Math.max(MIN, w))); document.body.style.setProperty('--panneau', w + 'px'); map.resize(); return w; };
+  try { const w = +localStorage.getItem('plu_panneau'); if (w) poser(w); } catch {}
+  if (h) h.addEventListener('pointerdown', e => {
+    e.preventDefault(); h.setPointerCapture(e.pointerId); h.classList.add('on'); document.body.classList.add('resizing');
+    const bouge = ev => poser(ev.clientX);
+    const fin = ev => { h.releasePointerCapture(ev.pointerId); h.classList.remove('on'); document.body.classList.remove('resizing'); h.removeEventListener('pointermove', bouge); h.removeEventListener('pointerup', fin); try { localStorage.setItem('plu_panneau', String(poser(ev.clientX))); } catch {} };
+    h.addEventListener('pointermove', bouge); h.addEventListener('pointerup', fin);
+  });
+  if (h) h.addEventListener('dblclick', () => { document.body.style.removeProperty('--panneau'); try { localStorage.removeItem('plu_panneau'); } catch {} map.resize(); });
 }

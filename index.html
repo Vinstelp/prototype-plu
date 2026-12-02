@@ -14,6 +14,7 @@
 </head>
 <body>
 <aside>
+  <div class="resize" id="resize" title="Glisser pour élargir ou réduire le panneau" aria-hidden="true"></div>
   <header>
     <div class="top">
       <a class="logo" href="./" aria-label="Compara PLU, accueil"><svg viewBox="0 0 40 36" width="24" height="22" fill="none" aria-hidden="true"><path d="M25 5H13L5 18l8 13h12L17 18Z" stroke="currentColor" stroke-width="3.6" stroke-linejoin="round"/><path d="m27 8 8 10-8 10" stroke="currentColor" stroke-width="3.6" stroke-linejoin="round"/></svg><span>Compara PLU</span></a>
@@ -23,9 +24,10 @@
     <p class="sub">Une adresse, une référence cadastrale (ex. <b>69123 AB 62</b>) ou un clic sur la carte.</p>
     <form class="search" id="f" autocomplete="off">
       <input id="q" placeholder="20 rue de la République, Lyon" aria-label="Adresse ou parcelle">
-      <button>Analyser</button>
+      <button value="simple">Analyser</button>
       <ul id="sugg" hidden></ul>
     </form>
+    <div class="modes"><button type="submit" form="f" value="agent" id="btnAgentGo" class="icon">Analyser avec l'agent IA</button><span>vérifie tout le dossier aux sources et cherche au-delà</span></div>
     <div class="status" id="status">Sources : IGN, cadastre, Géoportail de l'Urbanisme, Géorisques, DVF.</div>
     <div class="progress" id="prog" hidden><i></i></div>
   </header>
@@ -54,6 +56,6 @@
   </div>
 </main>
 <div id="report"></div>
-<script type="module" src="js/app.js?v=1796235344"></script>
+<script type="module" src="js/app.js?v=1796235915"></script>
 </body>
 </html>

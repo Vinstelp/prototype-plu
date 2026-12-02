@@ -22,20 +22,37 @@ const BETA_AGENTS = 'managed-agents-2026-04-01';
 const MODELES = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 
 const SYSTEM_PROMPT = __SYSTEM_PROMPT__;
+const VERIF_PROMPT = __VERIF_PROMPT__;
 
-// Configuration de l'agent : créée une fois, mise à jour (nouvelle version) quand ce texte change
-const AGENT = {
-  name: 'Vérificateur de faisabilité PLU',
-  description: "Relit une pré-étude de faisabilité automatique, vérifie les faits aux sources officielles, corrige et complète.",
-  model: 'claude-opus-5-5',
-  system: SYSTEM_PROMPT,
-  tools: [{
-    type: 'agent_toolset_20260401',
-    default_config: { enabled: true, permission_policy: { type: 'auto' } },
-    configs: [{ name: 'web_search', enabled: true }, { name: 'web_fetch', enabled: true }],
-  }],
+const OUTILS = [{
+  type: 'agent_toolset_20260401',
+  default_config: { enabled: true, permission_policy: { type: 'auto' } },
+  configs: [{ name: 'web_search', enabled: true }, { name: 'web_fetch', enabled: true }],
+}];
+// Sous-agent : vérifie un lot d'affirmations aux sources (modèle plus rapide et moins cher)
+const VERIFICATEUR = {
+  name: 'Vérificateur de sources',
+  description: "Vérifie un lot d'affirmations sur une parcelle aux sources officielles (cadastre, PLU, Géorisques, patrimoine, Sitadel, DVF) et rend, pour chacune, statut, valeur vérifiée et source avec page. Lui donner les affirmations, les références de la parcelle et les adresses des pièces.",
+  model: 'claude-sonnet-5-5',
+  system: VERIF_PROMPT,
+  tools: OUTILS,
   skills: [{ type: 'anthropic', skill_id: 'pdf' }],
 };
+// Agent principal (coordinateur) : créé une fois, mis à jour (nouvelle version) quand cette configuration change
+const AGENT = {
+  name: 'Vérificateur de faisabilité PLU',
+  description: "Relit une pré-étude de faisabilité automatique, vérifie tout le dossier aux sources officielles, corrige, complète et réorganise les conclusions.",
+  model: 'claude-opus-5-5',
+  system: SYSTEM_PROMPT,
+  tools: OUTILS,
+  skills: [{ type: 'anthropic', skill_id: 'pdf' }],
+};
+// Délégation : seulement au vérificateur ; pas de workflows (coût maîtrisé, le plafond de session couvre tout)
+const multiagent = verifId => ({
+  type: 'multiagent_20261001',
+  subagents: { type: 'enabled', predefined_agents: [verifId], inline_agents: { type: 'disabled' } },
+  workflows: { type: 'disabled' },
+});
 const ENVIRONNEMENT = { name: 'prototype-plu', config: { type: 'cloud', networking: { type: 'unrestricted' } } };
 
 const enc = new TextEncoder();
@@ -66,11 +83,17 @@ async function claude(env, chemin, { method = 'GET', corps } = {}) {
 
 // Agent et environnement : créés au premier usage, identifiants gardés dans le KV
 async function assurerAgent(env) {
-  const h = await empreinte(JSON.stringify(AGENT));
   const cfg = JSON.parse(await env.LOGS.get('cfg:agent') || 'null') || {};
   if (!cfg.env_id) cfg.env_id = (await claude(env, '/v1/environments', { method: 'POST', corps: ENVIRONNEMENT })).id;
-  if (!cfg.agent_id) { const a = await claude(env, '/v1/agents', { method: 'POST', corps: AGENT }); cfg.agent_id = a.id; cfg.version = a.version; cfg.hash = h; }
-  else if (cfg.hash !== h) { const a = await claude(env, `/v1/agents/${cfg.agent_id}`, { method: 'POST', corps: AGENT }); cfg.version = a.version; cfg.hash = h; }
+  // 1. le sous-agent
+  const hv = await empreinte(JSON.stringify(VERIFICATEUR));
+  if (!cfg.verif_id) { const a = await claude(env, '/v1/agents', { method: 'POST', corps: VERIFICATEUR }); cfg.verif_id = a.id; cfg.verif_hash = hv; cfg.hash = null; }
+  else if (cfg.verif_hash !== hv) { await claude(env, `/v1/agents/${cfg.verif_id}`, { method: 'POST', corps: VERIFICATEUR }); cfg.verif_hash = hv; cfg.hash = null; }
+  // 2. l'agent principal, qui peut lui confier des lots (sa liste reprend la dernière version du sous-agent à chaque mise à jour)
+  const corps = { ...AGENT, multiagent: multiagent(cfg.verif_id) };
+  const h = await empreinte(JSON.stringify(corps));
+  if (!cfg.agent_id) { const a = await claude(env, '/v1/agents', { method: 'POST', corps }); cfg.agent_id = a.id; cfg.version = a.version; cfg.hash = h; }
+  else if (cfg.hash !== h) { const a = await claude(env, `/v1/agents/${cfg.agent_id}`, { method: 'POST', corps }); cfg.version = a.version; cfg.hash = h; }
   await env.LOGS.put('cfg:agent', JSON.stringify(cfg));
   return cfg;
 }
@@ -208,7 +231,9 @@ export default {
       const repondus = new Set(evts.filter(e => e.type === 'user.tool_confirmation').map(e => e.tool_use_id));
       const aRefuser = enAttente.filter(e => !repondus.has(e.id));
       if (aRefuser.length) await claude(env, `/v1/sessions/${session}/events`, { method: 'POST', corps: { events: aRefuser.map(e => ({ type: 'user.tool_confirmation', tool_use_id: e.id, result: 'deny', deny_message: 'Session sans surveillance : appel non validé. Continue sans.' })) } });
-      const etapes = evts.filter(e => e.type === 'agent.tool_use').map(e => ({ outil: e.name, quoi: String(e.input?.query || e.input?.url || e.input?.command || e.input?.file_path || '').slice(0, 160) }));
+      const etapes = evts.filter(e => e.type === 'agent.tool_use' || e.type === 'session.thread_created').map(e => e.type === 'session.thread_created'
+        ? { outil: 'sous-agent', quoi: 'un vérificateur prend un lot' }
+        : { outil: e.name, quoi: String(e.input?.query || e.input?.url || e.input?.command || e.input?.file_path || e.input?.message || e.input?.task || '').slice(0, 160) });
       const messages = evts.filter(e => e.type === 'agent.message').map(e => (e.content || []).filter(c => c.type === 'text').map(c => c.text).join(''));
       const usage = [...evts].reverse().find(e => e.type === 'session.usage');
       const idle = [...evts].reverse().find(e => e.type === 'session.status_idle' || e.type === 'session.status_terminated' || e.type === 'session.status_running');
