@@ -1,7 +1,7 @@
 // Planche de synthèse d'une page (paysage) : plan des contraintes, enveloppe 3D, scénarios, vigilance.
 // Tout est dessiné en SVG à partir des géométries, pour s'imprimer net sans dépendre de la carte.
-import { localFrame } from './geo.js?v=1796198994';
-import { refTexte } from './data.js?v=1796198994';
+import { localFrame } from './geo.js?v=1796199006';
+import { refTexte } from './data.js?v=1796199006';
 
 const C = { bleu: '#0e4c6e', ciel: '#9fd3ef', vert: '#7cbf7a', orange: '#e0752d', gris: '#8d939b', grisC: '#c9cdd2', eau: '#1f6fd1', rouge: '#c8371e' };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -163,7 +163,8 @@ export function plancheHTML(S) {
   sc.forEach((x, i) => { x.t = `${'ABC'[i]} · ${x.t}`; });
   if (ex?.emprise > 0 && sc.length < 3) sc.push({ t: `${'ABC'[sc.length]} · Conserver l'existant`, sous: `≈ ${fmt(ex.sdp)} m² existants${ex.logements ? `, ${ex.logements} logts` : ''}, réhabilitation ou surélévation`, svg: axo(S, [], 210, 120, { small: true, existant: true }) });
   if (!sc.length) sc.push({ t: 'Aucun volume neuf', sous: 'Les règles retenues ne laissent pas de place : voir les points de vigilance', svg: axo(S, [], 210, 120, { small: true, existant: true }) });
-  const vig = [...S.constats.filter(c => c.gravite === 'bloquant' || c.gravite === 'majeur'), ...S.constats.filter(c => c.gravite === 'mineur' && !/RNU/.test(c.titre))].slice(0, 4);
+  const eauLigne = eauCatnat(S).length || S.ruiss?.axeProche;
+  const vig = [...S.constats.filter(c => c.gravite === 'bloquant' || c.gravite === 'majeur'), ...S.constats.filter(c => c.gravite === 'mineur' && !/RNU/.test(c.titre))].filter(c => !(eauLigne && c.domaine === 'Eau')).slice(0, 4);
   const rnu = ['cc', 'rnu'].includes(S.rules.origine), R = S.rules;
   const regles = rnu ? `${S.gpu?.cc ? 'carte communale, donc RNU' : 'RNU'} : hauteur ${fmt(R.hauteur, 1)} m à justifier par les voisins (R111-28), D ≥ max(3 m, H/2) = ${fmt(R.reculLimites, 1)} m aux limites sauf sur limite (R111-17), H ≤ L sur rue (R111-16), insertion dans le paysage (R111-27).`
     : `hauteur ${fmt(R.hauteur, 1)} m, emprise ${R.ces ? R.ces + ' %' : 'non limitée'}, recul rue ${fmt(R.reculVoie, 1)} m, limites ${fmt(R.reculLimites, 1)} m, pleine terre ${R.pleineTerre} %${R.prospectVoie ? `, prospect H ≤ ${R.prospectVoie}×L + ${R.prospectVoieAjout} m` : ''}.`;
