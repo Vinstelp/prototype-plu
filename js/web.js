@@ -1,4 +1,4 @@
-import { lireBande } from './rules.js?v=1796249109';
+import { lireBande } from './rules.js?v=1796281941';
 // Recherche web (Exa) : une passe « deep » large sur l'adresse, puis 2 à 4 recherches ciblées
 // sur ce qu'elle signale et sur ce que le site a repéré. Exa refuse les appels directs depuis un
 // navigateur (CORS) : on passe par un relais (Cloudflare Worker, voir worker/exa-relais.js).
@@ -207,6 +207,8 @@ export function trous(S) {
   // Zones humides et archéologie : inventaires locaux (SAGE, DREAL) et zones de présomption fixées par arrêté
   t.push({ cle: 'milieux', titre: 'Zones humides et archéologie', pourquoi: 'inventaires et arrêtés locaux, sans base nationale complète',
     query: `${commune}${S.label ? `, ${S.label}` : ''} : le terrain est-il dans une zone humide inventoriée (SAGE, DREAL, PLU) ? La commune a-t-elle une zone de présomption de prescription archéologique (ZPPA) fixée par arrêté du préfet de région, et couvre-t-elle ce secteur ?`, schema: SCH_QUESTION });
+  // test à l'aveugle de l'agent : ni statut SRU ni PLH venus du code
+  if (/[?&]aveugle\b/.test(globalThis.location?.search || '')) return t.filter(x => !['sru', 'ta'].includes(x.cle)).slice(0, 8);
   return t.slice(0, 8);
 }
 const D_ref = p => `parcelle ${String(p.section).replace(/^0+/, '')} ${parseInt(p.numero, 10)}`;

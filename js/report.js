@@ -1,10 +1,10 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796249109';
-import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796249109';
-import { lectureBilans } from './analysis.js?v=1796249109';
-import { axeTexte } from './parti.js?v=1796249109';
+import { SOURCES, refTexte } from './data.js?v=1796281941';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796281941';
+import { lectureBilans } from './analysis.js?v=1796281941';
+import { axeTexte } from './parti.js?v=1796281941';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -211,6 +211,7 @@ export function reportHTML(S, level, img, h) {
     ${S.bilanAgent ? (BA => `<h3>Bilan sur le programme vérifié${S.bloque ? ' (si la zone s\'ouvre)' : ''}</h3><table class="rp-t2"><tr><td>Programme</td><td>${BA.programme.logements ? fmt(BA.programme.logements) + ' logements, ' : ''}${fmt(BA.sdpAgent)} m² de plancher</td></tr><tr><td>Prix de vente (${esc(BA.prixSource)})</td><td>${fmt(BA.prixNeuf)} €/m²</td></tr><tr><td>Chiffre d'affaires HT</td><td>${fmt(BA.caHT / 1000)} k€</td></tr><tr><td><b>Prix maximum du terrain</b></td><td><b>${BA.alerte === 'non-rentable' ? 'non rentable' : fmt(BA.prixTerrain / 1000) + ' k€'}</b></td></tr></table>`)(S.bilanAgent) : ''}
     ${ag.corrections?.length ? `<h3>Ce que l'agent a corrigé</h3><table class="rp-t2"><tr><th>Donnée</th><th>Le site disait</th><th>Vérifié</th></tr>${ag.corrections.map(c => `<tr><td>${esc(c.donnee)}</td><td>${esc(c.valeur_site)}</td><td><b>${esc(c.valeur_verifiee)}</b> <span class="src">${lienS(c.source)}</span></td></tr>`).join('')}</table>` : '<p>Aucune donnée du dossier n\'a dû être corrigée.</p>'}
     ${ag.ajouts?.length ? `<h3>Ce que l'agent a trouvé en plus</h3><ul>${ag.ajouts.map(c => `<li><b>${esc(c.sujet)}</b> : ${esc(c.constat)} ${esc(c.consequence || '')} <span class="src">${lienS(c.source)}</span></li>`).join('')}</ul>` : ''}
+    ${ag.obligations?.length ? `<h3>Ce que le projet devra respecter</h3><table class="rp-t2"><tr><th>Sujet</th><th>Règle</th><th>Statut</th></tr>${ag.obligations.map(o => `<tr><td>${esc(o.sujet)}</td><td>${esc(o.regle)}${o.consequence ? ` <i>${esc(o.consequence)}</i>` : ''} <span class="src">${lienS(o.source)}</span></td><td>${esc(o.statut || '')}</td></tr>`).join('')}</table>` : ''}
     ${ag.a_faire?.length ? `<h3>Prochaines démarches</h3><ol>${ag.a_faire.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
     ${ag.verifications?.length ? `<h3>Faits vérifiés</h3><table class="rp-t2"><tr><th>Point</th><th>Statut</th><th>Détail</th></tr>${ag.verifications.map(v => `<tr><td>${esc(v.point)}</td><td>${esc(v.statut)}</td><td>${esc(v.detail)} <span class="src">${lienS(v.source)}</span></td></tr>`).join('')}</table>` : ''}`);
   }

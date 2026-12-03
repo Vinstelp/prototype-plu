@@ -1,13 +1,13 @@
-import * as D from './data.js?v=1796249109';
-import * as Geo from './geo.js?v=1796249109';
-import * as R from './rules.js?v=1796249109';
-import * as A from './analysis.js?v=1796249109';
-import * as RL from './relecture.js?v=1796249109';
-import { reportHTML, tableauBilans } from './report.js?v=1796249109';
-import * as PA from './parti.js?v=1796249109';
-import * as OB from './obligations.js?v=1796249109';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796249109';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796249109';
+import * as D from './data.js?v=1796281941';
+import * as Geo from './geo.js?v=1796281941';
+import * as R from './rules.js?v=1796281941';
+import * as A from './analysis.js?v=1796281941';
+import * as RL from './relecture.js?v=1796281941';
+import { reportHTML, tableauBilans } from './report.js?v=1796281941';
+import * as PA from './parti.js?v=1796281941';
+import * as OB from './obligations.js?v=1796281941';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796281941';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796281941';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -16,6 +16,8 @@ const out = $('#out');
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
 // Relais du site : les clés Exa et Claude y sont des secrets, le navigateur n'en voit aucune.
 // Claude n'est appelé que lorsque l'utilisateur lance la vérification par l'agent (S.ia).
+// ?aveugle : test de l'agent sans les détections d'obligations du code (logement social, SRU, typologie), pour voir s'il les trouve seul
+const AVEUGLE = /[?&]aveugle\b/.test(location.search);
 const RELAIS = 'https://exa-relais.vincent-ducastel-pro.workers.dev';
 const exaCfg = () => ({ cle: '', relais: RELAIS });
 const apiKey = () => (S?.ia ? 'relais' : null);
@@ -261,7 +263,7 @@ async function run(parcel, label, membres, opts = {}) {
   S.avecAgent = !!opts.agent;
   S.webDiffere = opts.web === false; // ajout de parcelles : la recherche web attend « Terminer la sélection »
   if (!S.webDiffere) lancerWeb(id);
-  S.sru = null; OB.statutSRU(parcel.properties.code_insee, parcel.properties.code_dep).then(x => { if (id === runId) { S.sru = x; if (S.edges) recompute(); } }, e => { if (id === runId) S.sru = { erreur: e.message }; });
+  S.sru = null; if (!AVEUGLE) OB.statutSRU(parcel.properties.code_insee, parcel.properties.code_dep).then(x => { if (id === runId) { S.sru = x; if (S.edges) recompute(); } }, e => { if (id === runId) S.sru = { erreur: e.message }; });
   S.assain = null; S.archeo = null;
   D.assainissement(parcel, parcel.properties.code_insee).then(x => { if (id === runId) { S.assain = x; if (S.edges) recompute(); } }, e => { if (id === runId) S.assain = { erreur: e.message }; });
   D.archeoInrap(lon, lat).then(x => { if (id === runId) { S.archeo = x; if (S.edges) recompute(); } }, () => {});
@@ -506,6 +508,7 @@ async function readReglement(force) {
   finish();
 }
 function lireSocial(pages0, url0) {
+  if (AVEUGLE) { S.social = null; S.typologie = null; return; }
   try {
     const zl = S.zone?.properties?.libelle;
     const a = OB.socialDansReglement(S.pages, zl, S.zp ? { debut: S.zp.debut, fin: S.zp.fin } : null), b = pages0 && pages0 !== S.pages ? OB.socialDansReglement(pages0, zl) : { passages: [], retenu: null };
@@ -585,6 +588,7 @@ function vAgent() {
     ${r.capacite?.programme ? `<p style="font-size:14px;margin:6px 0"><b>Capacité :</b> ${esc(r.capacite.programme)} <span class="hint">(${esc(r.capacite.base || '')}${r.capacite.detail ? ' : ' + esc(r.capacite.detail) : ''})</span></p>` : ''}
     ${r.corrections?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">Corrigé</h3>${r.corrections.map(c => `<div class="f majeur"><div class="t">${esc(c.donnee)}</div><div class="d">Le site disait : ${esc(c.valeur_site)}. Vérifié : <b>${esc(c.valeur_verifiee)}</b></div><div class="s">${lien(c.source)}</div></div>`).join('')}` : ''}
     ${r.ajouts?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">Trouvé en plus</h3>${r.ajouts.map(c => `<div class="f mineur"><div class="t">${esc(c.sujet)} : ${esc(c.constat)}</div><div class="d">${esc(c.consequence)}</div><div class="s">${lien(c.source)}</div></div>`).join('')}` : ''}
+    ${r.obligations?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">Ce que le projet devra respecter (${r.obligations.length})</h3>${r.obligations.map(o => `<div class="f ${o.statut === 's\'applique' ? 'majeur' : o.statut === 'à vérifier' ? 'mineur' : 'info'}"><div class="t">${esc(o.sujet)} : ${esc(o.regle)} <span class="tag">${esc(o.statut || '')}</span>${o.dans_le_dossier === false ? ' <span class="tag">absent du dossier</span>' : ''}</div>${o.consequence ? `<div class="d">${esc(o.consequence)}</div>` : ''}<div class="s">${lien(o.source)}</div></div>`).join('')}` : ''}
     ${r.a_faire?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">À faire</h3><ol class="l">${r.a_faire.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
     ${r.verifications?.length ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:14px">Vérifications obligatoires (${r.verifications.filter(v => v.statut === 'confirmé').length} confirmées, ${r.verifications.filter(v => v.statut === 'corrigé').length} corrigées, ${r.verifications.filter(v => v.statut === 'non vérifiable').length} non vérifiables)</summary>${r.verifications.map(v => `<div class="f ${v.statut === 'corrigé' ? 'majeur' : v.statut === 'confirmé' ? 'info' : 'mineur'}"><div class="t">${esc(v.point)} : ${esc(v.statut)}</div><div class="d">${esc(v.detail)}</div><div class="s">${lien(v.source)}</div></div>`).join('')}</details>` : ''}</div>`;
 }
@@ -699,10 +703,10 @@ function dossier() {
     scenarios: S.picks.map(p => ({ nom: p.label, orientation_deg: p.orientation, sdp_m2: Math.round(p.sdp), emprise_m2: Math.round(p.emprise), niveaux: p.niveaux, batiments: p.nbBlocs, terrassement_m3: p.terrassement, angle_avec_ecoulement_deg: p.barrageEau })),
     bilan: S.bilan && { prix_vente_m2: S.bilan.prixNeuf, ca_ht: Math.round(S.bilan.caHT), charge_fonciere: Math.round(S.bilan.charge), prix_terrain_max: Math.round(S.bilan.prixTerrain) },
     marche_dvf: S.dvf,
-    obligations_logement_social: { statut_sru_commune: S.sru, taux_retenu: S.rules.logementSocial || 0, source_taux: S.rules.logementSocialSource, passages_du_reglement: (S.social?.passages || []).map(x => ({ page: x.page, fichier: x.url, taux_pct: x.pct, seuil_logements: x.seuilLogements, seuil_m2: x.seuilM2, phrase: x.phrase })) },
     assainissement: S.assain,
     archeologie_inrap_autour: S.archeo,
-    taille_typologie_logements: (S.typologie || []).map(x => ({ page: x.page, dans_la_zone: x.dansZone, toutes_zones: x.toutes, phrase: x.phrase })),
+    ...(AVEUGLE ? {} : { obligations_logement_social: { statut_sru_commune: S.sru, taux_retenu: S.rules.logementSocial || 0, source_taux: S.rules.logementSocialSource, passages_du_reglement: (S.social?.passages || []).map(x => ({ page: x.page, fichier: x.url, taux_pct: x.pct, seuil_logements: x.seuilLogements, seuil_m2: x.seuilM2, phrase: x.phrase })) },
+    taille_typologie_logements: (S.typologie || []).map(x => ({ page: x.page, dans_la_zone: x.dansZone, toutes_zones: x.toutes, phrase: x.phrase })) }),
   };
 }
 
