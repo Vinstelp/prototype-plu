@@ -1,10 +1,10 @@
 // Rapport imprimable, page par page, dans l'esprit de la planche de Jean :
 // 1. planche de synthèse (paysage) ; 2. avis et parti d'aménagement (ce qu'on observe, ce qu'on en déduit) ;
 // 3. volumétrie et scénarios argumentés ; 4. règles et contraintes avec parades ; 5. bilan, relecture et sources.
-import { SOURCES, refTexte } from './data.js?v=1796292015';
-import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796292015';
-import { lectureBilans } from './analysis.js?v=1796292015';
-import { axeTexte } from './parti.js?v=1796292015';
+import { SOURCES, refTexte } from './data.js?v=1796332950';
+import { plancheHTML, plan, axo, permisRecent, eauCatnat } from './planche.js?v=1796332950';
+import { lectureBilans } from './analysis.js?v=1796332950';
+import { axeTexte } from './parti.js?v=1796332950';
 
 const angle180 = (a, b) => { const d = Math.abs(((a - b) % 180 + 180) % 180); return Math.min(d, 180 - d); };
 
@@ -63,7 +63,7 @@ export function noteHTML(S, level, h) {
   // lecture volumétrique
   const sc = [];
   const capA = S.agent?.resultat?.capacite;
-  if (capA?.programme) sc.push(`<b>Capacité vérifiée par l'agent IA</b> : ${esc(capA.programme)}${capA.base ? ` (${esc(capA.base)})` : ''}${S.bilanAgent ? `, charge foncière ${S.bilanAgent.alerte === 'non-rentable' ? 'négative' : `≈ ${fmt(S.bilanAgent.prixTerrain / 1000)} k€`}` : ''}. Elle prime sur les volumes géométriques ci-dessous${S.bloque ? ', qui restent théoriques tant que la zone est fermée' : ''}.`);
+  if (capA?.programme) sc.push(`<b>Capacité vérifiée par nos agents</b> : ${esc(capA.programme)}${capA.base ? ` (${esc(capA.base)})` : ''}${S.bilanAgent ? `, charge foncière ${S.bilanAgent.alerte === 'non-rentable' ? 'négative' : `≈ ${fmt(S.bilanAgent.prixTerrain / 1000)} k€`}` : ''}. Elle prime sur les volumes géométriques ci-dessous${S.bloque ? ', qui restent théoriques tant que la zone est fermée' : ''}.`);
   if (S.oap?.logements) sc.push(`<b>Programme de l'OAP</b> (${esc(S.oap.nom || 'OAP')}) : ${S.oap.logements} logements${S.oap.densite ? `, ${fmt(S.oap.densite, 1)} logements/ha` : ''}, sur un périmètre de ${fmt(S.oap.aireTotale)} m² dont ${fmt(100 * S.oap.partDeLOAP)} % sur ce terrain. C'est la référence de la commune ; il prime sur les volumes ci-dessous.`);
   if (pa) sc.push(`<b>Permis accordé</b> : ${fmt(pa.surfHab)} m², la référence déjà acceptée par la commune.`);
   const ordre = [ri, S.picks.findIndex(x => x.cle === 'maisons'), ...S.picks.map((_, i) => i)].filter((i, k, a) => i >= 0 && a.indexOf(i) === k).slice(0, 3);
@@ -101,7 +101,7 @@ export function noteHTML(S, level, h) {
       <li><span>Patrimoine et servitudes</span>${l3}</li>
       <li><span>Autorisations</span>${l4}</li>
     </ul>
-    ${S.agent?.resultat ? `<div class="nt-obj" style="margin-top:6pt;border-left-color:var(--pg)"><b>Vérifié par un agent IA aux sources officielles</b> (confiance ${esc(S.agent.resultat.confiance || '?')}). ${esc(S.agent.resultat.resume || '')}${S.agent.resultat.corrections?.length ? `<br><b>Corrections :</b> ${S.agent.resultat.corrections.map(c => `${esc(c.donnee)} : ${esc(c.valeur_verifiee)}`).join(' ; ')}.` : ''}</div>` : ''}
+    ${S.agent?.resultat ? `<div class="nt-obj" style="margin-top:6pt;border-left-color:var(--pg)"><b>Vérifié par nos agents aux sources officielles</b> (confiance ${esc(S.agent.resultat.confiance || '?')}). ${esc(S.agent.resultat.resume || '')}${S.agent.resultat.corrections?.length ? `<br><b>Corrections :</b> ${S.agent.resultat.corrections.map(c => `${esc(c.donnee)} : ${esc(c.valeur_verifiee)}`).join(' ; ')}.` : ''}</div>` : ''}
     <div class="rp-2">
       <div><h3>Lecture volumétrique</h3><ul>${sc.map(x => `<li>${x}</li>`).join('')}</ul><p class="src">Scénarios illustratifs, dessinés sur la planche jointe.</p></div>
       <div><h3>Priorités avant d'aller plus loin</h3><ol>${prio.slice(0, 6).map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>
@@ -125,7 +125,7 @@ export function reportHTML(S, level, img, h) {
   const ref = `${p.nom_com} · ${refTexte(p, true)}`;
   const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
   const k = v => `${fmt(v / 1000)} k€`;
-  const ia = x => x ? '<span class="rp-tag">Raisonnement Claude</span>' : '<span class="rp-tag rp-tag-l">Raisonnement par règles, sans clé IA</span>';
+  const ia = x => x ? '<span class="rp-tag">Raisonnement approfondi</span>' : '<span class="rp-tag rp-tag-l">Raisonnement par règles</span>';
   let n = 1;
   const page = (titre, body) => { n++; return `<section class="rp-page"><div class="rp-head"><span class="rp-code">${esc(ref)}</span><span class="rp-t">${titre}</span><span class="rp-n">${n}</span></div>${body}<div class="rp-foot">Pré-étude automatique du ${date}. Croquis de principe : ni plan de géomètre, ni validation du droit à construire.</div></section>`; };
 
@@ -205,12 +205,12 @@ export function reportHTML(S, level, img, h) {
   const ag = S.agent?.resultat;
   if (ag) {
     const lienS = s => esc(s || '');
-    html += page('Vérification par l\'agent IA', `
+    html += page('Vérification aux sources officielles', `
     <div class="rp-cle"><b>${esc(ag.verdict || '')}${ag.verdict_change ? ' (verdict corrigé par l\'agent)' : ''}</b>, confiance ${esc(ag.confiance || '?')}. ${esc(ag.resume || '')}</div>
     ${ag.capacite?.programme ? `<p><b>Capacité retenue :</b> ${esc(ag.capacite.programme)} <span class="src">${esc(ag.capacite.base || '')}${ag.capacite.detail ? ' : ' + esc(ag.capacite.detail) : ''}</span></p>` : ''}
     ${S.bilanAgent ? (BA => `<h3>Bilan sur le programme vérifié${S.bloque ? ' (si la zone s\'ouvre)' : ''}</h3><table class="rp-t2"><tr><td>Programme</td><td>${BA.programme.logements ? fmt(BA.programme.logements) + ' logements, ' : ''}${fmt(BA.sdpAgent)} m² de plancher</td></tr><tr><td>Prix de vente (${esc(BA.prixSource)})</td><td>${fmt(BA.prixNeuf)} €/m²</td></tr><tr><td>Chiffre d'affaires HT</td><td>${fmt(BA.caHT / 1000)} k€</td></tr><tr><td><b>Prix maximum du terrain</b></td><td><b>${BA.alerte === 'non-rentable' ? 'non rentable' : fmt(BA.prixTerrain / 1000) + ' k€'}</b></td></tr></table>`)(S.bilanAgent) : ''}
-    ${ag.corrections?.length ? `<h3>Ce que l'agent a corrigé</h3><table class="rp-t2"><tr><th>Donnée</th><th>Le site disait</th><th>Vérifié</th></tr>${ag.corrections.map(c => `<tr><td>${esc(c.donnee)}</td><td>${esc(c.valeur_site)}</td><td><b>${esc(c.valeur_verifiee)}</b> <span class="src">${lienS(c.source)}</span></td></tr>`).join('')}</table>` : '<p>Aucune donnée du dossier n\'a dû être corrigée.</p>'}
-    ${ag.ajouts?.length ? `<h3>Ce que l'agent a trouvé en plus</h3><ul>${ag.ajouts.map(c => `<li><b>${esc(c.sujet)}</b> : ${esc(c.constat)} ${esc(c.consequence || '')} <span class="src">${lienS(c.source)}</span></li>`).join('')}</ul>` : ''}
+    ${ag.corrections?.length ? `<h3>Corrigé à la vérification</h3><table class="rp-t2"><tr><th>Donnée</th><th>Le site disait</th><th>Vérifié</th></tr>${ag.corrections.map(c => `<tr><td>${esc(c.donnee)}</td><td>${esc(c.valeur_site)}</td><td><b>${esc(c.valeur_verifiee)}</b> <span class="src">${lienS(c.source)}</span></td></tr>`).join('')}</table>` : '<p>Aucune donnée du dossier n\'a dû être corrigée.</p>'}
+    ${ag.ajouts?.length ? `<h3>Trouvé en plus à la vérification</h3><ul>${ag.ajouts.map(c => `<li><b>${esc(c.sujet)}</b> : ${esc(c.constat)} ${esc(c.consequence || '')} <span class="src">${lienS(c.source)}</span></li>`).join('')}</ul>` : ''}
     ${ag.obligations?.length ? `<h3>Ce que le projet devra respecter</h3><table class="rp-t2"><tr><th>Sujet</th><th>Règle</th><th>Statut</th></tr>${ag.obligations.map(o => `<tr><td>${esc(o.sujet)}</td><td>${esc(o.regle)}${o.consequence ? ` <i>${esc(o.consequence)}</i>` : ''} <span class="src">${lienS(o.source)}</span></td><td>${esc(o.statut || '')}</td></tr>`).join('')}</table>` : ''}
     ${ag.a_faire?.length ? `<h3>Prochaines démarches</h3><ol>${ag.a_faire.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
     ${ag.verifications?.length ? `<h3>Faits vérifiés</h3><table class="rp-t2"><tr><th>Point</th><th>Statut</th><th>Détail</th></tr>${ag.verifications.map(v => `<tr><td>${esc(v.point)}</td><td>${esc(v.statut)}</td><td>${esc(v.detail)} <span class="src">${lienS(v.source)}</span></td></tr>`).join('')}</table>` : ''}`);
@@ -226,7 +226,7 @@ export function reportHTML(S, level, img, h) {
       ${row(`Prix de vente (${esc(b.prixSource)})`, `${fmt(b.prixNeuf)} €/m²`)}
       ${row('Chiffre d\'affaires HT', k(b.caHT))}
       ${row(`Marge (${b.P.marge} %)`, '− ' + k(b.marge))}
-      ${row(b.typo === 'maisons' ? `Construction (${b.nbLog} maisons, ${fmt(b.P.coutMaisonM2)} €/m²)` : `Construction (${fmt(b.P.coutTravauxM2)} €/m²${b.places ? `, ${b.places} places` : ''})`, '− ' + k(b.bati + b.parking))}
+      ${row(b.typo === 'maisons' ? `Construction (${b.nbLog} maisons, ${fmt(b.P.coutMaisonM2)} €/m²)` : `Construction (${fmt(b.P.coutTravauxM2)} €/m²${b.places ? `, ${b.places} places${b.nbSousSol ? ` dont ${b.nbSousSol} en sous-sol` : ''}` : ''})`, '− ' + k(b.bati + b.parking))}
       ${row(b.typo === 'maisons' ? `VRD et raccordements (${fmt(b.P.vrdLot)} € par maison)` : `VRD et raccordements (${b.P.vrdCollectifPct} % des travaux)`, '− ' + k(b.vrd))}
       ${row('Honoraires, taxe d\'aménagement, gestion, frais', '− ' + k(b.honoTech + b.ta + b.moa + b.com + b.fin))}
       ${row('<b>Prix maximum du terrain, hors frais</b>', `<b>${b.alerte === 'non-rentable' ? 'non rentable à ce prix' : k(b.prixTerrain)}</b>`)}</table>
@@ -241,7 +241,7 @@ export function reportHTML(S, level, img, h) {
         ${row('<b>Prix maximum du terrain, hors frais</b>', `<b>${S.lotissement.prixTerrain > 0 ? k(S.lotissement.prixTerrain) : 'non rentable'}</b>`)}</table>` : ''}` : '<p>Bilan impossible : pas de surface constructible ou pas de prix de référence dans un rayon de 6 km. Saisir un prix de vente dans l\'onglet Bilan.</p>'}` : ''}
     ${syn.conseils?.length ? `<h3>Conseils</h3><ul>${syn.conseils.slice(0, 8).map(c => `<li><b>${esc(c.conseil)}</b> ${esc(c.pourquoi)} <span class="src">${esc(c.source)}</span></li>`).join('')}</ul>` : ''}
     <h3>Relecture : points à vérifier</h3>
-    ${S.relIA ? `<p>${esc(S.relIA.resume)} <span class="src">Relecture Claude, confiance ${esc(S.relIA.confiance)}</span></p>` : '<p class="src">Contrôles de cohérence automatiques.</p>'}
+    ${S.relIA ? `<p>${esc(S.relIA.resume)} <span class="src">Relecture approfondie, confiance ${esc(S.relIA.confiance)}</span></p>` : '<p class="src">Contrôles de cohérence automatiques.</p>'}
     ${l.length ? `<table class="rp-t2"><tr><th>Niveau</th><th>Point</th><th>Pourquoi</th></tr>${l.map(x => `<tr><td>${esc(x.gravite)}</td><td><b>${esc(x.point)}</b>${x.a_faire ? `<br>${esc(x.a_faire)}` : ''}</td><td>${esc(x.pourquoi)} <span class="src">${esc(x.source)}</span></td></tr>`).join('')}</table>` : '<p>Aucune incohérence repérée.</p>'}
     ${syn.verifications?.length ? `<ul>${syn.verifications.map(v => `<li>${esc(v)}</li>`).join('')}</ul>` : ''}
     ${ann.length ? `<h3>Mentions dans les annexes du PLU</h3><ul class="src">${ann.map(a => a.extraits.map(x => `<li>${esc(annexeNom ? annexeNom(a.doc) : a.doc)}, p. ${x.page} (${esc(x.quoi)}) : « ${esc(x.texte.slice(0, 220))} »</li>`).join('')).join('')}</ul>` : ''}

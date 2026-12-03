@@ -252,9 +252,67 @@ export function lireBande(texte) {
 }
 
 // ---------- Sans IA : motifs ----------
+// Passages propres à d'autres secteurs de la zone (« Dans le secteur UAa : … ») : retirés avant la lecture,
+// sinon la première valeur trouvée peut être celle du secteur voisin. Un titre d'article ou « Dans toute la zone : » clôt le passage.
+export function filtreSecteurs(t, label = '') {
+  if (!label || label.length < 3) return { texte: t, retires: [] };
+  const code = '[0-9]?[A-Z]{1,3}[a-z0-9]{0,4}';
+  const re = new RegExp(String.raw`(?:(?:dans|pour|en)\s+(?:le|les|la)?\s*)?secteurs?\s+(${code}(?:\s*(?:,|et|ou)\s*${code})*)\s*:|dans (?:toute|l.ensemble de) la zone\s*:|\bArticle\s+${code}\s*\.?\s*\d|\bARTICLE\s+${code}\s*\.?\s*\d`, 'g');
+  const marques = [...t.matchAll(re)];
+  const retires = []; let out = '', pos = 0;
+  marques.forEach((m, i) => {
+    if (!m[1]) return;
+    const codes = m[1].split(/\s*(?:,|et|ou)\s*/).map(x => x.trim());
+    if (codes.some(c => c === label || label.startsWith(c))) return; // le secteur du terrain, ou la zone mère
+    if (!codes.some(c => c.slice(0, 2).toUpperCase() === label.slice(0, 2).toUpperCase())) return; // marque d'une autre zone : on ne touche à rien
+    const fin = marques[i + 1] ? marques[i + 1].index : Math.min(t.length, m.index + 1500);
+    out += t.slice(pos, m.index); pos = fin;
+    // on garde les repères de page du passage retiré
+    out += ' ' + (t.slice(m.index, fin).match(/\[\[page \d+\]\]/g) || []).join(' ') + ' ';
+    retires.push(m[1]);
+  });
+  return { texte: out + t.slice(pos), retires };
+}
+
+// Places de stationnement exigées pour un programme (règle par paliers lue dans le règlement, sinon places par logement)
+export function placesExigees(r, sdp, nbLog, nbSoc = 0) {
+  const P = r.stationnementPaliers;
+  const nbLibre = Math.max(0, nbLog - nbSoc);
+  if (!P?.length) {
+    const places = Math.ceil(nbLibre * (r.stationnement || 0) + nbSoc * (r.stationnementSocial ?? r.stationnement ?? 0));
+    const ss = r.stationnementSousSol && sdp > r.stationnementSousSol.seuil ? Math.ceil(places * r.stationnementSousSol.pct / 100) : null;
+    return { places, sousSol: ss, detail: `${fmtN(r.stationnement)} place(s) par logement` };
+  }
+  const sdpLibre = nbLog ? sdp * nbLibre / nbLog : sdp;
+  const pal = P.find(x => (x.min == null || sdp > x.min) && (x.max == null || sdp <= x.max)) || P[P.length - 1];
+  let libres = sdpLibre > 0 ? Math.ceil(sdpLibre / pal.m2) : 0;
+  if (r.stationnementSupplement && sdp > r.stationnementSupplement.seuil) libres += Math.ceil(libres * r.stationnementSupplement.pct / 100);
+  const soc = Math.ceil(nbSoc * (r.stationnementSocial ?? 1));
+  const places = libres + soc;
+  const ss = r.stationnementSousSol && sdp > r.stationnementSousSol.seuil ? Math.ceil(places * r.stationnementSousSol.pct / 100) : null;
+  return { places, sousSol: ss, detail: `1 place par tranche de ${pal.m2} m² de plancher${pal.min ? ` (au-delà de ${pal.min} m²)` : pal.max ? ` (jusqu'à ${pal.max} m²)` : ''}${r.stationnementSupplement && sdp > r.stationnementSupplement.seuil ? `, plus ${r.stationnementSupplement.pct} %` : ''}${nbSoc ? `, logements sociaux : ${fmtN(r.stationnementSocial ?? 1)} par logement` : ''}` };
+}
+const fmtN = x => String(Math.round((x || 0) * 100) / 100).replace('.', ',');
+
+// Logements sociaux exigés pour un programme : tableau par nombre de logements, sinon taux au-delà d'un seuil
+export function socialExige(r, nbLog, sdp = 0) {
+  const P = r.logementSocialPaliers;
+  if (P?.length) {
+    const p = P.find(x => nbLog >= x.min && (x.max == null || nbLog <= x.max));
+    if (!p) return { nb: 0, detail: `sous le premier seuil (${P[0].min} logements)` };
+    return p.nb != null ? { nb: p.nb, detail: `${p.nb} logement(s) social(aux) de ${p.min} à ${p.max} logements` } : { nb: Math.ceil(nbLog * p.pct / 100), detail: `${p.pct} % à partir de ${p.min} logements` };
+  }
+  const sous = (r.logementSocialSeuil && nbLog < r.logementSocialSeuil) || (r.logementSocialSeuilM2 && sdp <= r.logementSocialSeuilM2);
+  const pct = sous ? 0 : Math.min(100, Math.max(0, r.logementSocial || 0));
+  return { nb: Math.round(nbLog * pct / 100), pct, detail: pct ? `${pct} %` : 'aucun' };
+}
+
 export function regexRules(text, label = '') {
   const r = { ...DEFAULT_RULES, origine: 'motifs', notes: [] };
-  const t = text.replace(/\s+/g, ' ').replace(/(\d) , (\d)/g, '$1,$2');
+  const t0 = text.replace(/\s+/g, ' ').replace(/(\d) , (\d)/g, '$1,$2').replace(/[’‘]/g, "'").replace(/\s-\s(?=sol\b)/g, '-');
+  const fs_ = filtreSecteurs(t0, label);
+  const t = fs_.texte;
+  if (fs_.retires.length) r.notes.push(`Passages propres à d'autres secteurs ignorés (${[...new Set(fs_.retires)].join(', ')}).`);
   const pageAt = i => { const m = t.slice(0, i).match(/\[\[page (\d+)\]\]/g); return m ? m[m.length - 1].replace(/\D/g, '') : '?'; };
   const cite = (m, extra = '') => `Lu par mots-clés, p. ${pageAt(m.index)} : « ${m[0].replace(/\[\[page \d+\]\]/g, '').slice(0, 120).trim()}… »${extra}`;
   const num = s => Number(s.replace(',', '.'));
@@ -262,18 +320,34 @@ export function regexRules(text, label = '') {
   const sect = label ? new RegExp(`secteurs? ${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b[^.;]{0,200}?(\\d{1,2}(?:[.,]\\d)?)\\s?(?:m\\b|mètres)`, 'i') : null;
   const set = (key, v, m, srcKey = key + 'Source', extra) => { r[key] = v; r[srcKey] = cite(m, extra); };
   let m;
-  if ((m = /hauteur (?:maximale|maximum|des constructions|de façade)[^.]{0,140}?(?:ne peut|ne doit|est limitée|est fixée|ne pourra|n'excède|maximale de)[^.]{0,60}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('hauteur', num(m[1]), m);
+  if ((m = /hauteur (?:maximale|maximum|des constructions|de façade)[^.]{0,140}?(?:ne peut|ne doit|est limitée|est fixée|ne pourra|n'excède|maximale de)[^.]{0,60}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) {
+    set('hauteur', num(m[1]), m);
+    // Hauteur au faîtage : le toit en pente prend le dernier niveau. Le volume se calcule à l'acrotère (toit terrasse)
+    // si la phrase le donne, sinon au faîtage moins le toit ; les combles restent un niveau en plus, à part.
+    const phrase = t.slice(m.index, t.indexOf('.', m.index + m[0].length) + 1 || m.index + 400);
+    const fa = /(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)\s+(?:au|à l'|au point le plus haut du)\s?faîtage/i.exec(phrase);
+    const ac = /(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)\s+(?:à|a)\s?l'acrotère/i.exec(phrase);
+    const pentes = /pentes? (?:comprises? )?(?:entre|de) (\d{2})\s?°/i.exec(t) || /toitures? (?:seront |à )?(?:à )?(?:deux|2) (?:versants|pans)/i.exec(t);
+    if (fa && ac) { r.hauteurFaitage = num(fa[1]); r.hauteur = num(ac[1]); r.combles = true; r.hauteurSource = cite(m, ` Volume calculé à l'acrotère (${ac[1]} m, toit terrasse) ; sous un toit en pente (${fa[1]} m au faîtage), un niveau de combles s'ajoute, non compté ici.`); }
+    else if (fa && fa.index <= m[0].length + 5) { r.hauteurFaitage = num(fa[1]); r.hauteur = Math.max(3.5, num(fa[1]) - 3.5); r.combles = true; r.hauteurSource = cite(m, ` Hauteur au faîtage : ${fmtN(r.hauteur)} m retenus à l'égout pour compter les niveaux${pentes ? ' (toit en pente imposé)' : ''}, plus un niveau de combles non compté ici.`); }
+  }
   else if ((m = /hauteur[^.]{0,120}?(?:n.excède|ne doit pas excéder|limitée à|ne peut excéder|maximale)[^.]{0,30}?R\s?\+\s?(\d)(\s?\+\s?(?:c\s?o\s?m\s?b\s?l\s?e\s?s|attique))?/i.exec(t))) { r.hauteur = 3 * (+m[1] + 1) + 0.5; r.hauteurSource = cite(m, ` Soit ${+m[1] + 1} niveaux${m[2] ? ' plus combles ou attique (non comptés ici)' : ''}.`); }
   else if ((m = /hauteur[^.]{0,80}?(?:documents? graphiques?|plan des hauteurs|hauteur graphique)/i.exec(t))) { r.hauteurSource = cite(m, ' Hauteur fixée sur le plan des hauteurs : valeur par défaut à remplacer.'); r.notes.push('Hauteur définie graphiquement : à lire sur le plan des hauteurs.'); }
   if ((m = /emprise au sol[^.]{0,60}?n.?\s?e\s?st pas r\s?é\s?glementée/i.exec(t))) set('ces', 0, m, 'cesSource', ' Un coefficient graphique peut s\'appliquer.');
   else if ((m = /emprise au sol[^.]{0,120}?(?:ne peut|ne doit|est limitée|ne pourra|maximale|n'excède)[^.]{0,60}?(\d{1,2})\s?%/i.exec(t))) set('ces', num(m[1]), m);
   if ((m = /(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)\s?(?:minimum|au moins)?\s?(?:de|par rapport à) l.alignement(?![^.]{0,80}services publics)/i.exec(t))) set('reculVoie', num(m[1]), m);
-  else if ((m = /(?:implantées?|s'implantent)[^.]{0,40}?(?:à l'alignement|en limite de référence)/i.exec(t))) set('reculVoie', 0, m);
+  else if ((m = /(?:implantées?|s'implant(?:er|ent)|édifiées?)[^.]{0,40}?(?:à l'alignement|en limite de référence)/i.exec(t))) set('reculVoie', 0, m);
   else if ((m = /(?:voies?|emprises? publiques?|alignement)(?:(?!services publics|intérêt collectif)[^.]){0,160}?(?:recul|retrait)[^.]{0,60}?(?:minimum|minimal|au moins|d'au moins)?[^.]{0,20}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('reculVoie', num(m[1]), m);
+  const uneLimite = /(?:s.implanter|implantées?|édifiées?)\s(?:obligatoirement\s)?sur (?:l.une au moins des|au moins une des|au moins l.une des) (?:deux )?limites? séparatives?/i.exec(t);
   if ((m = /d.une limite séparative (?:latérale )?à l.autre|(?:implantées?|s.implanter|édifiées?) (?:obligatoirement )?sur (?:les deux|chacune des) limites? séparatives?/i.exec(t))) set('reculLimites', 0, m, 'reculLimitesSource', ' Ordre continu : d\'une limite à l\'autre.');
   else if ((m = /limites? séparatives?[^.]{0,200}?(?:au moins|minimum|minimale|ne peut être inférieur[e]? à|avec un minimum de)[^.]{0,40}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('reculLimites', num(m[1]), m);
   else if ((m = /implantées? sur (?:les deux |l'une des |une )?limites? séparatives?/i.exec(t))) set('reculLimites', 0, m);
-  if ((m = /(?:pleine terre|espaces? verts?)[^.]{0,120}?(\d{1,2})\s?%/i.exec(t))) set('pleineTerre', num(m[1]), m);
+  const egaleH = /limites? séparatives?[^.]{0,160}?(?:au moins égales? à|égale à)\s?:?\s?-?\s?la hauteur/i.exec(t);
+  if (uneLimite || egaleH) {
+    r.reculLimitesSource = `${r.reculLimitesSource}${uneLimite ? ' Construction obligatoire sur au moins une limite latérale.' : ''}${egaleH ? ` En retrait, la distance égale la hauteur du bâtiment (façade avec fenêtres), ${fmtN(r.reculLimites)} m au minimum : le recul réel augmente avec la hauteur.` : ''}`;
+    if (egaleH) r.reculLimitesEgaleH = true;
+  }
+  if ((m = /(?<![\d,.])(\d{1,2})\s?%[^.%]{0,90}?(?:maintenue?s? |traitée?s? |aménagée?s? )?en pleine terre/i.exec(t)) || (m = /(?:pleine terre|espaces? verts?)[^.]{0,120}?(\d{1,2})\s?%/i.exec(t))) set('pleineTerre', num(m[1]), m);
   // Distance entre bâtiments sur un même terrain
   const dz = /distance[^.]{0,120}?(?:deux constructions|constructions non contiguës|entre (?:deux )?(?:bâtiments|constructions))[^]{0,400}/i.exec(t);
   if (dz) {
@@ -294,8 +368,68 @@ export function regexRules(text, label = '') {
   const bd = lireBande(t);
   if (bd) { r.bande = bd.bande; r.bandeSource = cite(bd.m); if (bd.hb) { r.hauteurHorsBande = bd.hauteurHorsBande; r.hauteurHorsBandeSource = cite(bd.hb); } }
   if ((m = /cimeti[eè]res?[^.]{0,200}?(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(t))) set('reculCimetiere', num(m[1]), m);
-  if ((m = /(\d)[,.]?(\d)?\s?places? de stationnement par logement/i.exec(t))) set('stationnement', num(m[1] + (m[2] ? '.' + m[2] : '')), m);
-  if ((m = /(\d{2})\s?% (?:minimum )?(?:de|du nombre de) logements? (?:locatifs? )?sociaux/i.exec(t))) set('logementSocial', num(m[1]), m);
+  lireStationnement(t, r, cite, num);
+  lireSocialPaliers(t, r, cite, num);
+  return r;
+}
+
+// Stationnement : par logement, par tranche de surface (avec ses paliers), logements sociaux, sous-sol imposé, places en plus
+function lireStationnement(t, r, cite, num) {
+  let m;
+  const avant = (i, n = 160) => t.slice(Math.max(0, i - n), i);
+  const social = i => { const a = avant(i, 120).split(/•/).pop(); return (/sociaux|social|locatifs? aidés?/i.test(a) || /\bPLAI\b|\bPLUS\b/.test(a)) && !/hors logements sociaux/i.test(a); };
+  // places par logement (hors logement social)
+  for (const x of t.matchAll(/(\d)(?:[,.](\d))?\s?places? de stationnement par logement/gi)) {
+    const v = num(x[1] + (x[2] ? '.' + x[2] : ''));
+    if (social(x.index)) { r.stationnementSocial = v; r.stationnementSocialSource = cite(x); }
+    else if (r.stationnementSource === DEFAULT_RULES.stationnementSource) set_(r, 'stationnement', v, cite(x));
+  }
+  // par tranche de surface de plancher, avec les seuils « moins de / plus de 200 m² »
+  const pal = [];
+  for (const x of t.matchAll(/(?:1|une)\s+place(?:s)?(?: de stationnement)?\s+(?:par tranche (?:entamée )?de|pour(?: chaque)?(?: tranche de)?)\s+(\d{2,3})\s?m(?:²|2|ètres carrés)\s+(?:de )?(?:surface de plancher|SDP|SP)/gi)) {
+    if (social(x.index)) continue;
+    const ctx = avant(x.index, 200).split(/[.•]/).pop();
+    if (/bureaux|commerce|artisanat|hôtel|restaurant|activit|entrepôt|industri/i.test(ctx)) continue;
+    const mn = /(?:plus de|au-delà de|supérieure? à)\s(\d{2,4})\s?m/i.exec(ctx), mx = /(?:moins de|jusqu'à|inférieure? à|n'excédant pas)\s(\d{2,4})\s?m/i.exec(ctx);
+    pal.push({ m2: +x[1], min: mn ? +mn[1] : null, max: mx ? +mx[1] : null, src: cite(x) });
+  }
+  if (pal.length && !/^Lu par mots-clés/.test(r.stationnementSource) || pal.length > 1) {
+    r.stationnementPaliers = pal.sort((a, b) => (a.min ?? 0) - (b.min ?? 0));
+    const usuel = pal.find(p => p.min) || pal[0];
+    r.stationnement = Math.round(65 / usuel.m2 * 10) / 10; // équivalent par logement de 65 m², pour l'affichage
+    r.stationnementSource = `Lu par mots-clés : ${pal.map(p => `1 place par tranche de ${p.m2} m² de plancher${p.min ? ` au-delà de ${p.min} m²` : p.max ? ` jusqu'à ${p.max} m²` : ''}`).join(' ; ')}. ${pal[0].src.replace(/^Lu par mots-clés, /, '')}`;
+  }
+  if ((m = /(?:plus de|au-delà de)\s(\d{2,4})\s?m(?:²|2)[^.]{0,120}?(\d{1,2})\s?% (?:d.emplacements|de places) supplémentaires/i.exec(t))) r.stationnementSupplement = { seuil: +m[1], pct: +m[2] };
+  if ((m = /(?:plus de|au-delà de)\s(\d{2,4})\s?m(?:²|2)[^.]{0,120}?(\d{2,3})\s?% des places[^.]{0,60}?sous-sol/i.exec(t)) || (m = /(\d{2,3})\s?% (?:au moins )?des places[^.]{0,60}?(?:en )?sous-sol[^.]{0,80}?(?:plus de|au-delà de)\s(\d{2,4})\s?m/i.exec(t)))
+    r.stationnementSousSol = /^\d{2,3}$/.test(m[1]) && +m[1] <= 100 && !/m/.test(m[0].slice(0, 12)) ? { pct: +m[1], seuil: +m[2] } : { seuil: +m[1], pct: +m[2] };
+  if (/dont une au moins sera couverte|dont une couverte|au moins une (?:place )?couverte/i.test(t)) r.stationnementCouverte = true;
+  const extras = [r.stationnementSupplement && `${r.stationnementSupplement.pct} % de places en plus au-delà de ${r.stationnementSupplement.seuil} m²`, r.stationnementSousSol && `${r.stationnementSousSol.pct} % des places en sous-sol au-delà de ${r.stationnementSousSol.seuil} m²`, r.stationnementSocial != null && `logements sociaux : ${fmtN(r.stationnementSocial)} place par logement`, r.stationnementCouverte && 'une place couverte au moins'].filter(Boolean);
+  if (extras.length) r.stationnementSource += ` Aussi : ${extras.join(' ; ')}.`;
+}
+const set_ = (r, k, v, src) => { r[k] = v; r[k + 'Source'] = src; };
+
+// Logements sociaux : taux, seuils et tableau « nombre de logements du programme / nombre de logements sociaux imposés »
+function lireSocialPaliers(t, r, cite, num) {
+  let m;
+  const pal = [];
+  // « composé de 12 logements ou plus devra comporter au minimum 30 % »
+  for (const x of t.matchAll(/(\d{1,3})\s?logements? ou plus[^.]{0,120}?(\d{2})\s?% (?:de|du nombre de) logements? (?:locatifs? )?sociaux/gi)) pal.push({ min: +x[1], max: null, pct: +x[2], src: cite(x) });
+  for (const x of t.matchAll(/(?:à partir de|dès|au-delà de)\s(\d{1,3})\s?logements?[^.]{0,120}?(\d{2})\s?% (?:de|du nombre de) logements? (?:locatifs? )?sociaux/gi)) pal.push({ min: +x[1] + (/au-delà/i.test(x[0]) ? 1 : 0), max: null, pct: +x[2], src: cite(x) });
+  // tableau « 3 à 4 1 5 à 8 2 9 à 11 3 » après « logements sociaux imposés »
+  if ((m = /logements? sociaux imposés\s*((?:\d{1,3}\s?à\s?\d{1,3}\s+\d{1,2}\s*){2,})/i.exec(t)))
+    for (const x of m[1].matchAll(/(\d{1,3})\s?à\s?(\d{1,3})\s+(\d{1,2})/g)) pal.push({ min: +x[1], max: +x[2], nb: +x[3], src: cite(m) });
+  // « composé de 3 à 11 logements … 25 % » (sans tableau)
+  if (!pal.some(p => p.nb != null)) for (const x of t.matchAll(/de (\d{1,3}) à (\d{1,3}) logements[^.]{0,120}?(\d{2})\s?% (?:de|du nombre de) logements? (?:locatifs? )?sociaux/gi)) pal.push({ min: +x[1], max: +x[2], pct: +x[3], src: cite(x) });
+  if (pal.length) {
+    pal.sort((a, b) => a.min - b.min);
+    r.logementSocialPaliers = pal;
+    const dernier = pal.filter(p => p.pct).pop() || pal[pal.length - 1];
+    r.logementSocial = dernier.pct || Math.round(100 * dernier.nb / dernier.max);
+    r.logementSocialSeuil = pal[0].min;
+    r.logementSocialSource = `Lu par mots-clés : ${pal.map(p => p.nb != null ? `${p.min} à ${p.max} logements : ${p.nb}` : `${p.max ? `${p.min} à ${p.max}` : `à partir de ${p.min}`} logements : ${p.pct} %`).join(' ; ')}. ${pal[0].src.replace(/^Lu par mots-clés, /, '')}`;
+    return;
+  }
+  if ((m = /(\d{2})\s?% (?:minimum )?(?:de|du nombre de) logements? (?:locatifs? )?sociaux/i.exec(t))) set_(r, 'logementSocial', num(m[1]), cite(m));
   return r;
 }
 
