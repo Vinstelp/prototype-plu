@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796281941';
+import { askClaude } from './rules.js?v=1796290977';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -168,6 +168,37 @@ export function analyse(ctx) {
   if (parcelArea >= 30000) add('Patrimoine', 'mineur', 'Terrain de 3 ha ou plus : saisine archéologique si l\'opération les couvre',
     "Une ZAC ou un lotissement de 3 hectares ou plus est transmis d'office au préfet de région, qui peut prescrire un diagnostic archéologique (code du patrimoine, art. R.523-4). Comptez plusieurs mois de plus si une fouille est demandée.",
     'Code du patrimoine, art. R.523-4', "Demander un diagnostic anticipé à la DRAC pour sécuriser le calendrier.");
+  // --- Pièces du PLU au-delà du règlement de zone, et documents qui s'imposent au PLU ---
+  const dfr = d => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  const au = /^AU/.test(z.typezone || '') || /^\d?AU/i.test(z.libelle || '');
+  const pd = ctx.padd;
+  if (pd?.passages?.length) add('Calendrier', au ? 'majeur' : 'mineur', 'Ce que le PADD dit de ce secteur',
+    `Le projet d'aménagement (PADD) cite ce secteur avec un ordre de priorité ou un horizon : ${pd.passages.slice(0, 2).map(x => `p. ${x.page} : « ${x.texte.slice(0, 280)}… »`).join(' ')} Une zone que la commune place loin dans son calendrier sera ouverte tard, ou pas du tout avant la prochaine révision.`,
+    `PLU, PADD (${pd.fichier})`, "Demander en mairie où en est l'ouverture du secteur et si une modification du PLU est engagée.");
+  if (z.typezone === 'AUs') {
+    const d = ctx.pluDate, lim = d && new Date(d.getTime()); if (lim) lim.setFullYear(lim.getFullYear() + 6);
+    add('Calendrier', 'majeur', `Zone à urbaniser fermée : délai pour l'ouvrir${lim ? ` (au plus tard ${dfr(lim)} sans révision)` : ''}`,
+      `Pour ouvrir la zone, la commune doit modifier son PLU et justifier par délibération que les zones déjà urbanisées ne suffisent pas (art. L.153-38 du code de l'urbanisme). Si la zone n'a pas été ouverte ni acquise en partie par la collectivité dans les six ans qui suivent sa création, il faut une révision complète du PLU, bien plus longue (art. L.153-31).${lim ? ` Le PLU en vigueur date du ${dfr(d)} : six ans après mènent au ${dfr(lim)}, voire plus tôt si la zone existait déjà dans un document antérieur.` : ''}`,
+      "Code de l'urbanisme, art. L.153-31 et L.153-38", "Vérifier la date de création de la zone et les délibérations récentes du conseil municipal sur le PLU.");
+  }
+  const dg = (ctx.dg?.passages || []).filter(x => !/logements? sociaux|mixit/i.test(x.texte));
+  if (dg.length) add('Règlement', 'mineur', `Règles valables pour toutes les zones (${dg.length} repérée${dg.length > 1 ? 's' : ''})`,
+    `Les dispositions générales du règlement s'ajoutent aux règles de la zone. Passages qui interdisent ou imposent un recul : ${dg.slice(0, 3).map(x => `p. ${x.page} : « ${x.texte.slice(0, 220)}… »`).join(' ')}`,
+    'PLU, règlement, dispositions générales', "Vérifier si l'une de ces bandes ou interdictions touche le terrain (cours d'eau, talweg, lisière, voie classée).");
+  const sc = ctx.scot;
+  if (sc && !sc.erreur && !sc.aucun) {
+    const recent = sc.date && ctx.pluDate && sc.date > ctx.pluDate;
+    const dens = (sc.densites || []).filter(x => x.commune)[0] || (sc.densites || [])[0];
+    add('Règlement', recent ? 'majeur' : 'info', recent ? `SCoT approuvé après le PLU (${dfr(sc.date)})` : `SCoT en vigueur${sc.date ? ` (${dfr(sc.date)})` : ''}`,
+      `Le terrain est dans le périmètre du schéma de cohérence territoriale ${sc.titre || sc.idurba}. ${recent ? "Il est plus récent que le PLU : la commune doit mettre son PLU en compatibilité, ce qui peut réduire les zones à urbaniser, imposer une densité ou un phasage. Un PLU en cours de mise en compatibilité peut aussi geler l'ouverture d'une zone." : 'Le PLU doit être compatible avec lui.'}${dens ? ` Densité visée p. ${dens.page} du document d'orientation : ${dens.valeur} logements/ha${dens.commune ? ' (passage qui nomme la commune)' : ''}.` : ''}`,
+      `Géoportail de l'Urbanisme, SCoT ${sc.idurba}`, recent ? "Demander à la commune si une procédure de mise en compatibilité est engagée et ce qu'elle change pour ce secteur." : '');
+  }
+  const rp = ctx.rpg;
+  if (rp && !rp.erreur && rp.part >= 0.1) add('Foncier', rp.part >= 0.5 ? 'majeur' : 'mineur', `Terrain cultivé : ${fmt(100 * rp.part)} % déclaré à la PAC (${rp.cultures.join(', ')})`,
+    `En 2024, ${fmt(rp.aire)} m² du terrain étaient déclarés par un exploitant agricole. S'il est fermier, il a un bail rural : il faut le résilier pour changement de destination (art. L.411-32 du code rural), avec préavis et indemnité d'éviction, à intégrer au prix du foncier et au calendrier. Au-delà de quelques hectares cultivés, une étude de compensation agricole peut être exigée (art. L.112-1-3 du code rural).`,
+    rp.source, "Identifier l'exploitant et son titre (bail, convention SAFER, mise à disposition) avant de signer une promesse.");
+  if (ctx.oap?.exigences?.length) add('Règlement', 'mineur', `Ce que l'OAP impose (${ctx.oap.exigences.length} point${ctx.oap.exigences.length > 1 ? 's' : ''})`,
+    ctx.oap.exigences.slice(0, 5).map(e => `« ${e.slice(0, 200)} »`).join(' '), `PLU, pièce OAP p. ${ctx.oap.page}`, "Reporter ces exigences (accès, franges, eau) sur le plan de masse avant de compter les logements.");
   const oap = gpu.prescriptions.filter(p => /OAP|orientation/i.test(`${p.properties.libelle} ${p.properties.txt}`));
   const O = ctx.oap;
   if (O?.trouve && (O.logements || O.densite)) add('Règlement', 'majeur', `${O.nom || 'OAP'} : ${O.logements ? `${O.logements} logements${O.typologie === 'individuel' ? ' individuels' : O.typologie === 'collectif' ? ' collectifs' : ''} attendus` : `densité de ${fmt(O.densite, 1)} logements/ha`}`,

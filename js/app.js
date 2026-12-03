@@ -1,13 +1,14 @@
-import * as D from './data.js?v=1796281941';
-import * as Geo from './geo.js?v=1796281941';
-import * as R from './rules.js?v=1796281941';
-import * as A from './analysis.js?v=1796281941';
-import * as RL from './relecture.js?v=1796281941';
-import { reportHTML, tableauBilans } from './report.js?v=1796281941';
-import * as PA from './parti.js?v=1796281941';
-import * as OB from './obligations.js?v=1796281941';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796281941';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796281941';
+import * as D from './data.js?v=1796290977';
+import * as Geo from './geo.js?v=1796290977';
+import * as R from './rules.js?v=1796290977';
+import * as A from './analysis.js?v=1796290977';
+import * as RL from './relecture.js?v=1796290977';
+import { reportHTML, tableauBilans } from './report.js?v=1796290977';
+import * as PA from './parti.js?v=1796290977';
+import * as OB from './obligations.js?v=1796290977';
+import * as PC from './pieces.js?v=1796290977';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796290977';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796290977';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -267,6 +268,10 @@ async function run(parcel, label, membres, opts = {}) {
   S.assain = null; S.archeo = null;
   D.assainissement(parcel, parcel.properties.code_insee).then(x => { if (id === runId) { S.assain = x; if (S.edges) recompute(); } }, e => { if (id === runId) S.assain = { erreur: e.message }; });
   D.archeoInrap(lon, lat).then(x => { if (id === runId) { S.archeo = x; if (S.edges) recompute(); } }, () => {});
+  // Documents qui s'imposent au PLU et usage agricole du terrain
+  S.scot = null; S.rpg = null; S.padd = null; S.dg = null;
+  PC.scot(lon, lat, parcel.properties.nom_com).then(x => { if (id === runId) { S.scot = x; if (S.edges) recompute(); } }, e => { if (id === runId) S.scot = { erreur: e.message }; });
+  PC.terresAgricoles(parcel).then(x => { if (id === runId) { S.rpg = x; if (S.edges) recompute(); } }, e => { if (id === runId) S.rpg = { erreur: e.message }; });
   labelP.then(l => D.permis(parcel, l)).then(r => { if (id === runId) { S.permis = r; if (S.edges) recompute(); } }, err => { if (id === runId) { S.permis = { erreur: err.message }; if (S.edges) render(); } });
   const [gpu, neigh, risques, eau, grid, dvf, bati, cim, patr, large, etu, dens, nat] = await Promise.allSettled([
     D.gpuAll(parcel, pt), D.neighbours(parcel), D.risques(lon, lat, parcel.properties.code_insee),
@@ -294,7 +299,8 @@ async function run(parcel, label, membres, opts = {}) {
   drawFlow();
   if (S.gpu.rnu || S.gpu.cc) { S.rules = R.rnuRules(S.existant, S.gpu.cc, S.densite, S.parcelArea); S.rulesState = S.gpu.cc ? 'cc' : 'rnu'; }
   recompute();
-  RL.lireOAP(S).then(o => { if (id === runId && o) { S.oap = o; recompute(); } }, e => console.warn('OAP', e));
+  RL.lireOAP(S).then(o => { if (id === runId && o) { S.oap = o; recompute(); } }, e => console.warn('OAP', e))
+    .finally(() => { if (id === runId) PC.lirePADD(S).then(x => { if (id === runId && x) { S.padd = x; recompute(); } }, e => console.warn('PADD', e)); });
   status('Données collectées. Lecture du règlement…', 45);
   await readReglement(false);
 }
@@ -389,7 +395,7 @@ function recompute() {
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, sru: S.sru, social: S.social, typologie: S.typologie, assain: S.assain, archeo: S.archeo, nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
+  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, sru: S.sru, social: S.social, typologie: S.typologie, assain: S.assain, archeo: S.archeo, padd: S.padd, dg: S.dg, scot: S.scot, rpg: S.rpg, pluDate: datePLU(), nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
   corrigerConstats();
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   const parDefaut = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2;
@@ -483,6 +489,7 @@ async function readReglement(force) {
     }
     // Logements sociaux : le règlement entier (dispositions générales comprises), pas seulement les pages de la zone
     lireSocial(pages0, url0);
+    try { S.dg = { url: url0, passages: PC.dispositionsGenerales(pages0, pages0 === S.pages ? S.zp : null) }; } catch (e) { console.warn('DG', e); }
     if (!S.zp) { S.rulesState = 'zone-introuvable'; appliquerSocial(); recompute(); finish(); return; }
     const key = apiKey();
     if (key) {
@@ -679,6 +686,11 @@ function journaliser(s) {
   relaisPost('/log', resumeLog(s)).catch(() => {});
 }
 
+// Date du PLU en vigueur, lue dans le nom normalisé du règlement sur le Géoportail
+function datePLU() {
+  const noms = [S.reglementUrl, ...Object.keys(S.gpu?.details?.writingMaterials || {})].filter(Boolean).map(u => { try { return decodeURIComponent(u.split('/').pop()); } catch { return u; } });
+  return noms.map(PC.dateFichier).find(Boolean) || null;
+}
 function dossier() {
   const s = S.picks[S.selIdx];
   return {
@@ -705,6 +717,9 @@ function dossier() {
     marche_dvf: S.dvf,
     assainissement: S.assain,
     archeologie_inrap_autour: S.archeo,
+    pieces_du_plu: { date_du_document: datePLU()?.toISOString().slice(0, 10) || null, padd_passages_du_secteur: S.padd?.passages || null, dispositions_generales: S.dg?.passages || null, oap_exigences: S.oap?.exigences || null },
+    scot: S.scot && !S.scot.erreur ? { ...S.scot, date: S.scot.date?.toISOString().slice(0, 10) || null } : null,
+    terres_agricoles_pac: S.rpg && !S.rpg.erreur ? S.rpg : null,
     ...(AVEUGLE ? {} : { obligations_logement_social: { statut_sru_commune: S.sru, taux_retenu: S.rules.logementSocial || 0, source_taux: S.rules.logementSocialSource, passages_du_reglement: (S.social?.passages || []).map(x => ({ page: x.page, fichier: x.url, taux_pct: x.pct, seuil_logements: x.seuilLogements, seuil_m2: x.seuilM2, phrase: x.phrase })) },
     taille_typologie_logements: (S.typologie || []).map(x => ({ page: x.page, dans_la_zone: x.dansZone, toutes_zones: x.toutes, phrase: x.phrase })) }),
   };

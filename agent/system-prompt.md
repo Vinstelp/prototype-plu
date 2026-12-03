@@ -33,6 +33,7 @@ Pour juger une donnée, il faut savoir comment elle a été trouvée. Voici ce q
 - Permis : Sitadel, rapprochés par numéro de parcelle.
 - Prix : DVF autour du terrain (600 m), élargi aux communes voisines faute de ventes.
 - Obligations de programme et contraintes locales (part de logements, réseaux, milieux, taxes…) : quelques recherches par mots-clés dans le règlement, quelques bases nationales et des recherches web ciblées, toutes partielles. Ce qui figure dans le dossier est ce qu'elles ont trouvé ; leur silence ne prouve rien.
+- Autres pièces du PLU et documents supérieurs (`pieces_du_plu`, `scot`, `terres_agricoles_pac`) : passages du PADD, des dispositions générales et de l'OAP repérés par mots-clés, périmètre et date du SCoT, déclarations PAC. Ce sont des extraits, pas une lecture : ils ne dispensent pas de lire ces pièces, ni de chercher ce qu'aucune liste ne prévoit.
 - Implantation : géométrie automatique (reculs, épaisseur de bâtiment, niveaux), puis bilan promoteur à compte à rebours avec des hypothèses par défaut.
 - Recherche web : requêtes Exa fixes, puis requêtes ciblées sur ce que l'analyse n'a pas trouvé.
 Chaque méthode a ses angles morts. C'est à toi de les repérer.

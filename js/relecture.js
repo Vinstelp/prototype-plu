@@ -1,6 +1,6 @@
 // Agent relecteur : croise les résultats pour repérer les incohérences.
 // Sans clé : contrôles codés en dur + recherche dans les annexes PDF. Avec clé : Claude relit tout le dossier.
-import { askClaude, pdfPages } from './rules.js?v=1796281941';
+import { askClaude, pdfPages } from './rules.js?v=1796290977';
 
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
 const defaut = src => !src || /défaut/i.test(src);
@@ -145,7 +145,18 @@ export async function lireOAP(S) {
   const typologie = mInd && +mInd[1] >= 90 ? 'individuel' : mCol && +mCol[1] >= 90 ? 'collectif' : (mInd || mCol || /individuels?\s+group|interm[ée]diaire/i.test(txt)) ? 'mixte' : /logements?\s+individuels?|maisons?\s+individuelles?/i.test(txt) ? 'individuel' : null;
   const mSurf = /(\d{1,3}(?:[\s.]\d{3})+|\d{3,6})\s*m[²2]/i.exec(txt) || /(\d+(?:[.,]\d+)?)\s*(?:ha|hectares?)\b/i.exec(txt);
   const ctx = m => m ? txt.slice(Math.max(0, m.index - 140), m.index + 180) : null;
+  // ce que l'OAP impose (accès, franges, eau, liaisons) : phrases prescriptives des pages lues
+  const exigences = [];
+  for (const ph of txt.replace(/[’‘`]/g, "'").split(/(?<=[.;:!])\s+|\s[•▪●■-]\s/)) {
+    const p2 = ph.trim();
+    if (p2.length < 40 || p2.length > 400 || /\.{5,}/.test(p2)) continue;
+    if (/\b(?:doit|doivent|devra|devront|sera|seront|impos|obligatoire|interdit|à cr[ée]er|à pr[ée]server|à maintenir|à am[ée]nager|à conserver|à planter|pr[ée]voir)\b/i.test(p2)
+      && /acc[eè]s|desserte|voie|liaison|chemin|frange|haie|plantation|lisi[eè]re|paysag|eaux? pluvial|bassin|noue|ruissel|stationnement|recul|vue|hauteur|espace (?:vert|public)|cheminement|carrefour|sortie/i.test(p2)
+      && !exigences.some(e => e.slice(0, 60) === p2.slice(0, 60))) exigences.push(p2);
+    if (exigences.length >= 8) break;
+  }
   return {
+    exigences,
     ...out, lu: true, pages: pages.length, trouve: true, page: k0 + 1,
     logements: mLog ? +mLog[1] : null, densite: mDens ? nombre(mDens[1]) : null, typologie,
     surfaceTexte: mSurf ? mSurf[0] : null,
