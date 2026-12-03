@@ -1,14 +1,14 @@
-import * as D from './data.js?v=1796291931';
-import * as Geo from './geo.js?v=1796291931';
-import * as R from './rules.js?v=1796291931';
-import * as A from './analysis.js?v=1796291931';
-import * as RL from './relecture.js?v=1796291931';
-import { reportHTML, tableauBilans } from './report.js?v=1796291931';
-import * as PA from './parti.js?v=1796291931';
-import * as OB from './obligations.js?v=1796291931';
-import * as PC from './pieces.js?v=1796291931';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796291931';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796291931';
+import * as D from './data.js?v=1796292015';
+import * as Geo from './geo.js?v=1796292015';
+import * as R from './rules.js?v=1796292015';
+import * as A from './analysis.js?v=1796292015';
+import * as RL from './relecture.js?v=1796292015';
+import { reportHTML, tableauBilans } from './report.js?v=1796292015';
+import * as PA from './parti.js?v=1796292015';
+import * as OB from './obligations.js?v=1796292015';
+import * as PC from './pieces.js?v=1796292015';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796292015';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796292015';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -22,7 +22,14 @@ const AVEUGLE = /[?&]aveugle\b/.test(location.search);
 const RELAIS = 'https://exa-relais.vincent-ducastel-pro.workers.dev';
 const exaCfg = () => ({ cle: '', relais: RELAIS });
 const apiKey = () => (S?.ia ? 'relais' : null);
-R.configurerRelais({ url: RELAIS, pass: () => laissezPasser(exaCfg()) });
+// Code d'accès personnel de l'agent IA : demandé une fois, gardé dans ce navigateur. Il protège la clé Claude du relais.
+const codeAgent = () => store.get('codeAgent');
+function demanderCode() {
+  const c = (prompt("Code d'accès de l'agent IA (demandé une seule fois sur ce navigateur) :") || '').trim();
+  store.set('codeAgent', c || null);
+  return c;
+}
+R.configurerRelais({ url: RELAIS, pass: () => laissezPasser(exaCfg()), code: codeAgent });
 ['claudeKey', 'exaKey', 'exaRelais'].forEach(k => store.set(k, null)); // anciennes clés saisies dans le navigateur
 
 let S = null; // état de l'analyse en cours
@@ -126,7 +133,7 @@ async function demander(p, n = ++clicId) {
   status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)}.<div class="choix"><button id="goOk">Analyser</button><button id="goAgent">Analyser avec l'agent IA</button><button class="ghost" id="goNon">Annuler</button></div><span style="font-size:12px">Analyser : ${COUT_WEB}. Avec l'agent IA, qui vérifie tout le dossier aux sources et cherche au-delà : ${COUT_AGENT} de plus.</span>`);
   return new Promise(r => {
     const go = m => () => { if (n === clicId) { clicId++; r(m); } else r(null); };
-    $('#goOk').onclick = go('simple'); $('#goAgent').onclick = go('agent');
+    $('#goOk').onclick = go('simple'); $('#goAgent').onclick = () => { if (codeAgent() || demanderCode()) go('agent')(); };
     $('#goNon').onclick = () => { clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Annulé : l\'analyse affichée est inchangée.' : 'Annulé.'); r(null); };
   });
 }
@@ -602,10 +609,12 @@ function vAgent() {
 const lien = t => esc(t || '').replace(/https?:\/\/[^\s)»"]+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u.length > 70 ? u.slice(0, 67) + '…' : u}</a>`);
 
 async function relaisPost(chemin, corps) {
-  const go = async neuf => { const p = await laissezPasser(exaCfg(), neuf); return fetch(RELAIS + chemin, { method: 'POST', headers: { 'content-type': 'application/json', ...(p ? { 'x-pass': p } : {}) }, body: JSON.stringify(corps) }); };
+  const code = chemin.startsWith('/agent/') ? codeAgent() : null;
+  const go = async neuf => { const p = await laissezPasser(exaCfg(), neuf); return fetch(RELAIS + chemin, { method: 'POST', headers: { 'content-type': 'application/json', ...(p ? { 'x-pass': p } : {}), ...(code ? { 'x-agent': code } : {}) }, body: JSON.stringify(corps) }); };
   let r = await go(false);
   if (r.status === 401) r = await go(true);
   const j = await r.json().catch(() => ({}));
+  if (j.code_agent) { store.set('codeAgent', null); throw new Error(`${j.error}. Le code vous sera redemandé au prochain lancement de l'agent.`); }
   if (!r.ok) throw new Error(j.error?.message || j.error || `relais ${r.status}`);
   return j;
 }
