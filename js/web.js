@@ -1,4 +1,4 @@
-import { lireBande } from './rules.js?v=1796291846';
+import { lireBande } from './rules.js?v=1796292015';
 // Recherche web (Exa) : une passe « deep » large sur l'adresse, puis 2 à 4 recherches ciblées
 // sur ce qu'elle signale et sur ce que le site a repéré. Exa refuse les appels directs depuis un
 // navigateur (CORS) : on passe par un relais (Cloudflare Worker, voir worker/exa-relais.js).
@@ -218,9 +218,14 @@ const D_ref = p => `parcelle ${String(p.section).replace(/^0+/, '')} ${parseInt(
 
 const cacheTrous = new Map();
 export async function comblerTrous(cfg, liste, onUn) {
-  const res = await Promise.allSettled(liste.map(async t => {
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  const res = await Promise.allSettled(liste.map(async (t, i) => {
     if (cacheTrous.has(t.query)) { const r = cacheTrous.get(t.query); onUn?.(r); return r; }
-    const j = await appel(cfg, '/search', { query: t.query, type: 'deep', systemPrompt: SYSTEME_TROU, outputSchema: t.schema, numResults: 6, contents: { highlights: true } });
+    // Exa limite à 10 requêtes par seconde, recherche web comprise : on étale les départs et on retente une fois
+    await pause(i * 400);
+    const q = { query: t.query, type: 'deep', systemPrompt: SYSTEME_TROU, outputSchema: t.schema, numResults: 6, contents: { highlights: true } };
+    let j;
+    try { j = await appel(cfg, '/search', q); } catch (e) { if (!/rate limit|429|requests per second/i.test(e.message)) throw e; await pause(2500 + i * 300); j = await appel(cfg, '/search', q); }
     const o = sortie(j);
     const r = { ...t, reponse: o, cout: cout(j), sources: (o.sources || []).filter(u => typeof u === 'string' && /^https?:\/\//.test(u)).slice(0, 4) };
     delete r.schema;
