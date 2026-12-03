@@ -1,7 +1,7 @@
 // Pièces du PLU au-delà du règlement de zone, et documents qui s'imposent au PLU.
 // Promus depuis les journaux de l'agent : ce sont les types de documents où il trouvait, sans qu'on le lui demande,
 // ce qui changeait la conclusion (calendrier d'ouverture, règles communes à toutes les zones, SCoT plus récent, terres cultivées).
-import { pdfPages } from './rules.js?v=1796291577';
+import { pdfPages } from './rules.js?v=1796291931';
 
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const plat = t => t.replace(/[’‘`]/g, "'").replace(/\s+/g, ' ');
@@ -57,8 +57,10 @@ export async function lirePADD(S) {
       out.push({ page: k + 1, texte: ph.slice(0, 600), cite });
     }
   });
-  out.sort((a, b) => b.cite - a.cite);
-  return { url, fichier: f, cite: out.some(x => x.cite), passages: out.slice(0, 5) };
+  // en tête : ce qui cite le terrain, puis les priorités numérotées et datées ; ensuite dans l'ordre du document
+  const poids = x => (x.cite ? 4 : 0) + (/priorit[ée]s?\s*(?:n\s*°\s*)?\d/i.test(x.texte) ? 2 : 0) + (/20[2-6]\d/.test(x.texte) ? 1 : 0);
+  const gard = out.map((x, i) => ({ ...x, i, w: poids(x) })).sort((a, b) => b.w - a.w || a.i - b.i).slice(0, 5).sort((a, b) => b.cite - a.cite || a.i - b.i);
+  return { url, fichier: f, cite: out.some(x => x.cite), passages: gard.map(({ i, w, ...x }) => x) };
 }
 
 // Dispositions générales du règlement : règles valables pour toutes les zones (bandes inconstructibles, reculs imposés…)
