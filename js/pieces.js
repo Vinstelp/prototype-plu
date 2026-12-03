@@ -1,7 +1,7 @@
 // Pièces du PLU au-delà du règlement de zone, et documents qui s'imposent au PLU.
 // Promus depuis les journaux de l'agent : ce sont les types de documents où il trouvait, sans qu'on le lui demande,
 // ce qui changeait la conclusion (calendrier d'ouverture, règles communes à toutes les zones, SCoT plus récent, terres cultivées).
-import { pdfPages } from './rules.js?v=1796291577';
+import { pdfPages } from './rules.js?v=1796291846';
 
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const plat = t => t.replace(/[’‘`]/g, "'").replace(/\s+/g, ' ');

@@ -5,8 +5,10 @@
 // 1. Le site passe un test Cloudflare Turnstile invisible et envoie le jeton à /pass.
 // 2. Le relais vérifie ce jeton (secret TURNSTILE_SECRET) et rend un laissez-passer signé, valable 1 heure.
 // 3. Chaque appel doit présenter ce laissez-passer (en-tête x-pass).
+// 4. Les routes qui dépensent la clé Claude (/agent/..., /claude/...) exigent en plus le code d'accès personnel
+//    (en-tête x-agent = secret AGENT_TOKEN). Sans ce secret, elles sont fermées. L'analyse sans agent reste ouverte.
 //
-// Secrets (Settings > Variables and Secrets) : EXA_API_KEY, TURNSTILE_SECRET, ANTHROPIC_API_KEY, ADMIN_TOKEN.
+// Secrets (Settings > Variables and Secrets) : EXA_API_KEY, TURNSTILE_SECRET, ANTHROPIC_API_KEY, ADMIN_TOKEN, AGENT_TOKEN.
 // Liaison KV (Settings > Bindings > KV namespace), nom de variable LOGS : journal des dossiers, quotas, identifiants de l'agent.
 // Variables facultatives : AGENT_BUDGET_CENTS (plafond par dossier, défaut 300 = 3 $), AGENT_MAX_PER_DAY (défaut 20),
 // CLAUDE_MAX_PER_DAY (appels Claude simples par jour, défaut 300).
@@ -76,6 +78,13 @@ async function passValide(secret, pass) {
   if (!exp || !sig || +exp < Date.now() / 1000) return false;
   return sig === await signe(secret, 'pass:' + exp);
 }
+// Comparaison à temps constant (empreintes HMAC de même longueur)
+async function codeValide(attendu, recu) {
+  if (!attendu || !recu) return false;
+  const [a, b] = await Promise.all([signe(attendu, 'code'), signe(String(recu), 'code')]);
+  let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
 const empreinte = async t => b64(await crypto.subtle.digest('SHA-256', enc.encode(t))).slice(0, 16);
 const jour = () => new Date().toISOString().slice(0, 10);
 
@@ -129,7 +138,7 @@ export default {
     const cors = {
       'Access-Control-Allow-Origin': autorise ? origine : ORIGINES[0],
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'content-type, x-exa-key, x-pass, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access, x-stainless-arch, x-stainless-lang, x-stainless-os, x-stainless-package-version, x-stainless-runtime, x-stainless-runtime-version, x-stainless-retry-count, x-stainless-timeout, x-stainless-helper-method, x-admin',
+      'Access-Control-Allow-Headers': 'content-type, x-exa-key, x-pass, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access, x-stainless-arch, x-stainless-lang, x-stainless-os, x-stainless-package-version, x-stainless-runtime, x-stainless-runtime-version, x-stainless-retry-count, x-stainless-timeout, x-stainless-helper-method, x-admin, x-agent',
       'Access-Control-Max-Age': '86400',
       'Vary': 'Origin',
     };
@@ -165,6 +174,11 @@ export default {
     if (env.TURNSTILE_SECRET && !await passValide(env.TURNSTILE_SECRET, req.headers.get('x-pass'))) return json({ error: 'laissez-passer manquant ou expiré' }, 401);
     // Barrière minimale tant que Turnstile n'est pas configuré : seules les pages du site peuvent lancer un agent ou appeler Claude
     if (!autorise && /^\/(agent|claude)\//.test(chemin)) return json({ error: 'origine non autorisée' }, 403);
+    // Code d'accès personnel : l'en-tête Origin se falsifie, seul ce code protège la clé Claude
+    if (/^\/(agent|claude)\//.test(chemin) && !await codeValide(env.AGENT_TOKEN, req.headers.get('x-agent'))) {
+      const msg = env.AGENT_TOKEN ? "code d'accès de l'agent manquant ou faux" : "code d'accès de l'agent non configuré sur le relais";
+      return json(chemin.startsWith('/claude/') ? { error: { type: 'code_agent', message: msg } } : { error: msg, code_agent: true }, 401);
+    }
 
     // ---- Recherche Exa ----
     if (chemin === '/search') {
