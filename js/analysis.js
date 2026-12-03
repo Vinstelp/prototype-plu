@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796290977';
+import { askClaude } from './rules.js?v=1796291577';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -172,8 +172,8 @@ export function analyse(ctx) {
   const dfr = d => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
   const au = /^AU/.test(z.typezone || '') || /^\d?AU/i.test(z.libelle || '');
   const pd = ctx.padd;
-  if (pd?.passages?.length) add('Calendrier', au ? 'majeur' : 'mineur', 'Ce que le PADD dit de ce secteur',
-    `Le projet d'aménagement (PADD) cite ce secteur avec un ordre de priorité ou un horizon : ${pd.passages.slice(0, 2).map(x => `p. ${x.page} : « ${x.texte.slice(0, 280)}… »`).join(' ')} Une zone que la commune place loin dans son calendrier sera ouverte tard, ou pas du tout avant la prochaine révision.`,
+  if (pd?.passages?.length && (pd.cite || au)) add('Calendrier', au ? 'majeur' : 'mineur', pd.cite ? 'Ce que le PADD dit de ce secteur' : "Calendrier d'ouverture fixé par le PADD",
+    `${pd.cite ? "Le projet d'aménagement (PADD) cite ce secteur avec un ordre de priorité ou un horizon" : "Le projet d'aménagement (PADD) classe les secteurs à urbaniser par priorité, sans nommer les zones du plan : à rapprocher de ce terrain (quartier, rue, lieu-dit)"} : ${pd.passages.slice(0, pd.cite ? 2 : 3).map(x => `p. ${x.page} : « ${x.texte.slice(0, 300)}… »`).join(' ')} Une zone que la commune place loin dans son calendrier sera ouverte tard, ou pas du tout avant la prochaine révision.`,
     `PLU, PADD (${pd.fichier})`, "Demander en mairie où en est l'ouverture du secteur et si une modification du PLU est engagée.");
   if (z.typezone === 'AUs') {
     const d = ctx.pluDate, lim = d && new Date(d.getTime()); if (lim) lim.setFullYear(lim.getFullYear() + 6);

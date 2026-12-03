@@ -1,7 +1,7 @@
 // Pièces du PLU au-delà du règlement de zone, et documents qui s'imposent au PLU.
 // Promus depuis les journaux de l'agent : ce sont les types de documents où il trouvait, sans qu'on le lui demande,
 // ce qui changeait la conclusion (calendrier d'ouverture, règles communes à toutes les zones, SCoT plus récent, terres cultivées).
-import { pdfPages } from './rules.js?v=1796290977';
+import { pdfPages } from './rules.js?v=1796291577';
 
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const plat = t => t.replace(/[’‘`]/g, "'").replace(/\s+/g, ' ');
@@ -30,24 +30,35 @@ function termes(S) {
   return t.length ? new RegExp(`(?<![A-Za-z0-9])(?:${t.join('|')})(?![A-Za-z0-9])`, 'g') : null;
 }
 
-// PADD : ce que la commune dit de ce secteur (priorité, phasage, horizon)
-const PHASAGE = /priorit|phas|[ée]ch[ée]anc|horizon|[àa] (?:court|moyen|long) terme|ouverture (?:à|a) l.urbanisation|\b20[2-6]\d\b/i;
+// PADD : calendrier d'ouverture des secteurs (priorités, phasage, horizon). Le PADD nomme rarement les zones
+// (« quartier des trois étangs », « rue du 19 mars 1962 ») : on garde tout le phasage, en tête les passages qui citent
+// la zone, l'OAP ou la rue du terrain.
+const PHASAGE = /priorit[ée]s?\s*(?:n\s*°\s*)?\d|[àa] (?:court|moyen|long) terme|phasage|[ée]ch[ée]ancier|ouverture (?:à|a) l.urbanisation|horizon 20[2-6]\d/i;
+const lire = async u => { try { return await pdfPages(u, null, 60000); } catch { await new Promise(r => setTimeout(r, 3000)); return pdfPages(u, null, 60000); } };
 export async function lirePADD(S) {
   const f = Object.keys(S.gpu?.details?.writingMaterials || {}).find(n => /padd|projet.d.am[ée]nagement/i.test(n) && /\.pdf$/i.test(n));
   if (!f) return null;
   const re = termes(S);
-  if (!re) return null;
-  const url = urlPiece(S, f), pages = await pdfPages(url, null, 60000);
+  const rue = /(?:rue|avenue|chemin|route|all[ée]e|boulevard|impasse|place|quartier|lieu-dit)\s+(?:d[eu]s?\s+|de la\s+|de l'\s*)?([A-Za-zÀ-ÿ0-9' -]{3,40}?)(?=,|\s\d{5}|$)/i.exec(plat(S.label || ''))?.[1]?.trim();
+  const reRue = rue && rue.length > 3 ? new RegExp(esc(rue).replace(/[-\s']+/g, "[-\\s']*"), 'i') : null;
+  const url = urlPiece(S, f), pages = await lire(url);
   const out = [];
   pages.forEach((p0, k) => {
     const t = plat(p0);
     if (sommaire(t)) return;
-    for (const m of t.matchAll(new RegExp(re.source, 'g'))) {
-      const ph = phrase(t, m.index);
-      if (PHASAGE.test(ph) && !out.some(o => o.texte === ph)) out.push({ page: k + 1, texte: ph.slice(0, 600) });
+    let apres = -1;
+    for (const m of t.matchAll(new RegExp(PHASAGE.source, 'gi'))) {
+      if (m.index < apres) continue;
+      const deb = Math.max(t.lastIndexOf('.', m.index - 1) + 1, m.index - 200), fin = Math.min(t.length, (t.indexOf('.', m.index + 1) + 1 || t.length), m.index + 450);
+      apres = fin;
+      const ph = t.slice(deb, fin).trim();
+      if (ph.length < 50) continue;
+      const cite = !!((re && new RegExp(re.source).test(ph)) || (reRue && reRue.test(ph)));
+      out.push({ page: k + 1, texte: ph.slice(0, 600), cite });
     }
   });
-  return { url, fichier: f, passages: out.slice(0, 5) };
+  out.sort((a, b) => b.cite - a.cite);
+  return { url, fichier: f, cite: out.some(x => x.cite), passages: out.slice(0, 5) };
 }
 
 // Dispositions générales du règlement : règles valables pour toutes les zones (bandes inconstructibles, reculs imposés…)
@@ -61,9 +72,12 @@ export function dispositionsGenerales(pages, zp) {
   for (let k = 0; k < lim; k++) {
     const t = plat(pages[k]);
     if (sommaire(t)) continue;
+    let apres = -1;
     for (const m of t.matchAll(new RegExp(CONTRAINTE.source, 'gi'))) {
+      if (m.index < apres) continue;
       const ph = phrase(t, m.index, 220, 320);
-      if (ph.length < 60 || out.some(o => o.texte === ph)) continue;
+      apres = m.index + ph.length;
+      if (ph.length < 60 || out.some(o => o.texte.slice(-80) === ph.slice(-80))) continue;
       out.push({ page: k + 1, texte: ph.slice(0, 500) });
       if (out.length >= 10) return out;
     }
@@ -86,7 +100,7 @@ export async function scot(lon, lat, commune) {
     if (f && p.partition) {
       doo = `https://data.geopf.fr/annexes/gpu/documents/${encodeURIComponent(p.partition)}/${encodeURIComponent(p.gpu_doc_id)}/${encodeURIComponent(f)}`;
       // densités de logements visées, de préférence là où la commune est nommée
-      const pages = await pdfPages(doo, null, 60000);
+      const pages = await lire(doo);
       const nom = commune ? new RegExp(esc(commune).replace(/[-\s]+/g, '[-\\s]'), 'i') : null;
       pages.forEach((p0, k) => {
         const t = plat(p0);

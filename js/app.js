@@ -1,14 +1,14 @@
-import * as D from './data.js?v=1796290977';
-import * as Geo from './geo.js?v=1796290977';
-import * as R from './rules.js?v=1796290977';
-import * as A from './analysis.js?v=1796290977';
-import * as RL from './relecture.js?v=1796290977';
-import { reportHTML, tableauBilans } from './report.js?v=1796290977';
-import * as PA from './parti.js?v=1796290977';
-import * as OB from './obligations.js?v=1796290977';
-import * as PC from './pieces.js?v=1796290977';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796290977';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796290977';
+import * as D from './data.js?v=1796291577';
+import * as Geo from './geo.js?v=1796291577';
+import * as R from './rules.js?v=1796291577';
+import * as A from './analysis.js?v=1796291577';
+import * as RL from './relecture.js?v=1796291577';
+import { reportHTML, tableauBilans } from './report.js?v=1796291577';
+import * as PA from './parti.js?v=1796291577';
+import * as OB from './obligations.js?v=1796291577';
+import * as PC from './pieces.js?v=1796291577';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796291577';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796291577';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
