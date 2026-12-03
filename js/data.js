@@ -535,6 +535,13 @@ export async function assainissement(parcel, insee) {
   return { stations, source: `https://services.sandre.eaufrance.fr (stations ${stations.map(s => s.code).join(', ')})` };
 }
 
+// ---------- Réseau de chaleur (France Chaleur Urbaine) : réseau proche, réseau en projet, périmètre de raccordement obligatoire ----------
+export async function chaleurUrbaine(lon, lat) {
+  const u = `https://france-chaleur-urbaine.beta.gouv.fr/api/v1/eligibility?lat=${lat}&lon=${lon}`;
+  const j = await getJSON(u);
+  return { ...j, source: u };
+}
+
 // ---------- Archéologie : découvertes de l'Inrap publiées autour du terrain (indice, pas un zonage) ----------
 export async function archeoInrap(lon, lat) {
   const d = 0.01, L = 'INRAP-ARCHEOPREV_BDD-POI_WLD_WM';

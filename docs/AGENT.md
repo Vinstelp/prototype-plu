@@ -16,7 +16,7 @@
 2. Copier `worker/relais.js` dans le Worker Cloudflare (Edit code), puis Deploy.
 
 ## Réglages du Worker (une fois)
-- Secrets : `EXA_API_KEY`, `TURNSTILE_SECRET` (déjà en place), `ANTHROPIC_API_KEY`, `ADMIN_TOKEN` (mot de passe pour lire le journal).
+- Secrets : `EXA_API_KEY`, `TURNSTILE_SECRET` (déjà en place), `ANTHROPIC_API_KEY`, `ADMIN_TOKEN` (mot de passe pour lire le journal), `AGENT_TOKEN` (code d'accès de l'analyse approfondie ; casse, accents et espaces ignorés).
 - Stockage : un KV namespace lié sous le nom `LOGS`.
 
 ## Lire le journal

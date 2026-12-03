@@ -1,14 +1,14 @@
-import * as D from './data.js?v=1796292015';
-import * as Geo from './geo.js?v=1796292015';
-import * as R from './rules.js?v=1796292015';
-import * as A from './analysis.js?v=1796292015';
-import * as RL from './relecture.js?v=1796292015';
-import { reportHTML, tableauBilans } from './report.js?v=1796292015';
-import * as PA from './parti.js?v=1796292015';
-import * as OB from './obligations.js?v=1796292015';
-import * as PC from './pieces.js?v=1796292015';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796292015';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796292015';
+import * as D from './data.js?v=1796332950';
+import * as Geo from './geo.js?v=1796332950';
+import * as R from './rules.js?v=1796332950';
+import * as A from './analysis.js?v=1796332950';
+import * as RL from './relecture.js?v=1796332950';
+import { reportHTML, tableauBilans } from './report.js?v=1796332950';
+import * as PA from './parti.js?v=1796332950';
+import * as OB from './obligations.js?v=1796332950';
+import * as PC from './pieces.js?v=1796332950';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796332950';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796332950';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,11 +23,24 @@ const RELAIS = 'https://exa-relais.vincent-ducastel-pro.workers.dev';
 const exaCfg = () => ({ cle: '', relais: RELAIS });
 const apiKey = () => (S?.ia ? 'relais' : null);
 // Code d'accès personnel de l'agent IA : demandé une fois, gardé dans ce navigateur. Il protège la clé Claude du relais.
-const codeAgent = () => store.get('codeAgent');
+const codeAgent = () => { const c = store.get('codeAgent'); return c ? String(c).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase() : null; };
+// Fenêtre du site (pas l'alerte du navigateur) : le code est normalisé (casse et accents ignorés)
+const normCode = c => String(c || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 function demanderCode() {
-  const c = (prompt("Code d'accès de l'agent IA (demandé une seule fois sur ce navigateur) :") || '').trim();
-  store.set('codeAgent', c || null);
-  return c;
+  return new Promise(res => {
+    const d = document.createElement('div');
+    d.className = 'modal';
+    d.innerHTML = `<form class="modal-box" autocomplete="off"><h3>Code d'accès</h3><p>L'analyse approfondie est réservée aux testeurs. Saisissez le code qui vous a été donné : il est demandé une seule fois sur ce navigateur.</p>
+      <input type="password" name="code" aria-label="Code d'accès" autofocus><p class="err" hidden></p>
+      <div class="choix"><button type="submit">Valider</button><button type="button" class="ghost" data-x>Annuler</button></div></form>`;
+    document.body.appendChild(d);
+    const f = d.querySelector('form'), i = f.code;
+    const fin = c => { d.remove(); if (c) store.set('codeAgent', c); res(c || null); };
+    f.onsubmit = e => { e.preventDefault(); const c = normCode(i.value); if (!c) { const p = f.querySelector('.err'); p.hidden = false; p.textContent = 'Saisissez le code.'; return; } fin(c); };
+    d.querySelector('[data-x]').onclick = () => fin(null);
+    d.onclick = e => { if (e.target === d) fin(null); };
+    setTimeout(() => i.focus(), 30);
+  });
 }
 R.configurerRelais({ url: RELAIS, pass: () => laissezPasser(exaCfg()), code: codeAgent });
 ['claudeKey', 'exaKey', 'exaRelais'].forEach(k => store.set(k, null)); // anciennes clés saisies dans le navigateur
@@ -130,10 +143,10 @@ async function demander(p, n = ++clicId) {
   await mapReady;
   src('parcel').setData(p);
   { const b = turf.bbox(p); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 }); }
-  status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)}.<div class="choix"><button id="goOk">Analyser</button><button id="goAgent">Analyser avec l'agent IA</button><button class="ghost" id="goNon">Annuler</button></div><span style="font-size:12px">Analyser : ${COUT_WEB}. Avec l'agent IA, qui vérifie tout le dossier aux sources et cherche au-delà : ${COUT_AGENT} de plus.</span>`);
+  status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)}.<div class="choix"><button id="goOk">Analyser</button><button id="goAgent">Analyse approfondie</button><button class="ghost" id="goNon">Annuler</button></div><span style="font-size:12px">Analyser : ${COUT_WEB}. Analyse approfondie, vérifiée par nos agents aux sources officielles : ${COUT_AGENT} de plus.</span>`);
   return new Promise(r => {
     const go = m => () => { if (n === clicId) { clicId++; r(m); } else r(null); };
-    $('#goOk').onclick = go('simple'); $('#goAgent').onclick = () => { if (codeAgent() || demanderCode()) go('agent')(); };
+    $('#goOk').onclick = go('simple'); $('#goAgent').onclick = async () => { if (codeAgent() || await demanderCode()) go('agent')(); };
     $('#goNon').onclick = () => { clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Annulé : l\'analyse affichée est inchangée.' : 'Annulé.'); r(null); };
   });
 }
@@ -218,13 +231,14 @@ function status(html, pct) {
 // Ligne d'état après l'analyse : ce qui tourne encore (recherche web, recherches ciblées, agent) est dit, pas caché
 function majStatut() {
   if (!S || S.dureeAnalyse == null) return;
-  const nWeb = S.web ? (S.web.elements?.length || 0) + (S.web.recherches || []).reduce((n, r) => n + (r.resultats?.length || 0), 0) : 0;
-  const web = S.webDiffere ? 'Recherche web : lancée à la fin de la sélection.' : S.webEtat === 'ok' ? `Recherche web terminée${S.web?.duree ? ` en ${S.web.duree} s` : ''} (${nWeb} résultat${nWeb > 1 ? 's' : ''}).` : S.webEtat === 'erreur' ? `<span class="err">Recherche web indisponible${S.webErr ? ` (${esc(S.webErr)})` : ''}.</span>` : 'Recherche web en cours…';
-  const trous = (S.trous || []).some(x => x.etat === 'en-cours') ? ' Recherches ciblées en cours…' : '';
+  // Pour l'utilisateur : ce qui compte, c'est si c'est fini. Le détail (durées, étapes) reste dans le journal.
   const A_ = S.agent;
-  const agent = !A_ ? '' : A_.resultat ? ` Agent IA : vérification terminée${A_.cout != null ? ` (${fmt(A_.cout, 2)} $)` : ''}.` : A_.erreur ? ' <span class="err">Agent IA : erreur.</span>' : ` Agent IA : vérification en cours${A_.nb ? ` (${A_.nb} étapes)` : ''}…`;
-  const enCours = /en cours/.test(web + trous + agent);
-  status(`Analyse terminée en ${S.dureeAnalyse} s.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''} ${web}${trous}${agent}`, enCours ? 98 : undefined);
+  const webEnCours = !S.webDiffere && !['ok', 'erreur'].includes(S.webEtat);
+  const trous = (S.trous || []).some(x => x.etat === 'en-cours');
+  if (A_ && !A_.resultat && !A_.erreur && /en cours|préparation|démarrage/.test(A_.statut || '')) { status('Analyse approfondie en cours…', 98); return; }
+  if (A_?.erreur) { status('<span class="err">La vérification n\'a pas pu aboutir.</span>'); return; }
+  if (webEnCours || trous) { status('Analyse terminée. Compléments en cours…', 98); return; }
+  status(`Analyse terminée.${S.errors.length ? ` <span class="err">${S.errors.length} source(s) indisponible(s).</span>` : ''}${A_?.resultat ? ' Dossier vérifié.' : ''}`);
 }
 
 // ---------------- Pipeline ----------------
@@ -272,7 +286,8 @@ async function run(parcel, label, membres, opts = {}) {
   S.webDiffere = opts.web === false; // ajout de parcelles : la recherche web attend « Terminer la sélection »
   if (!S.webDiffere) lancerWeb(id);
   S.sru = null; if (!AVEUGLE) OB.statutSRU(parcel.properties.code_insee, parcel.properties.code_dep).then(x => { if (id === runId) { S.sru = x; if (S.edges) recompute(); } }, e => { if (id === runId) S.sru = { erreur: e.message }; });
-  S.assain = null; S.archeo = null;
+  S.assain = null; S.archeo = null; S.chaleur = null;
+  D.chaleurUrbaine(lon, lat).then(x => { if (id === runId) { S.chaleur = x; if (S.edges) recompute(); } }, e => { if (id === runId) S.chaleur = { erreur: e.message }; });
   D.assainissement(parcel, parcel.properties.code_insee).then(x => { if (id === runId) { S.assain = x; if (S.edges) recompute(); } }, e => { if (id === runId) S.assain = { erreur: e.message }; });
   D.archeoInrap(lon, lat).then(x => { if (id === runId) { S.archeo = x; if (S.edges) recompute(); } }, () => {});
   // Documents qui s'imposent au PLU et usage agricole du terrain
@@ -402,7 +417,7 @@ function recompute() {
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
-  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, sru: S.sru, social: S.social, typologie: S.typologie, assain: S.assain, archeo: S.archeo, padd: S.padd, dg: S.dg, scot: S.scot, rpg: S.rpg, pluDate: datePLU(), nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
+  S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, sru: S.sru, social: S.social, typologie: S.typologie, assain: S.assain, chaleur: S.chaleur, archeo: S.archeo, padd: S.padd, dg: S.dg, scot: S.scot, rpg: S.rpg, pluDate: datePLU(), nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
   corrigerConstats();
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   const parDefaut = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2;
@@ -435,11 +450,17 @@ function appliquerAgent() {
     const v = typeof o.valeur === 'number' && isFinite(o.valeur) && o.valeur >= 0 ? o.valeur : null;
     if (v != null) S.rules[k] = v;
     else if (k === 'ces') S.rules.ces = 0; // 0 = pas de limite
-    S.rules[sk] = `Vérifié par l'agent IA${v == null ? ' : non réglementé' : ''} · ${o.source || 'source non citée'}`;
+    // hauteur au faîtage : le toit prend le dernier niveau, on compte les niveaux à l'égout (combles en plus)
+    if (k === 'hauteur' && v != null && /fa[iî]tage/i.test(o.mesure || '')) { S.rules.hauteurFaitage = v; S.rules.hauteur = Math.max(3.5, v - 3.5); S.rules.combles = true; }
+    if (k === 'hauteur' && v != null && /acrot/i.test(o.mesure || '')) { S.rules.combles = false; delete S.rules.hauteurFaitage; }
+    // règle par paliers lue dans le texte : on la garde, la valeur par logement n'en est qu'un équivalent
+    if (k === 'stationnement' && S.rules.stationnementPaliers?.length && !o.paliers_lus) { S.rules.stationnement = avant; }
+    if (k === 'logementSocial' && S.rules.logementSocialPaliers?.length && !o.paliers_lus) { S.rules.logementSocial = avant; }
+    S.rules[sk] = `Vérifié par nos agents${v == null ? ' : non réglementé' : ''} · ${o.source || 'source non citée'}`;
     S.reglesAgent.push({ cle: k, nom: REGLES_AGENT[k], avant, apres: v, source: o.source || '' });
   }
   const pv = c.prix_vente_m2;
-  if (pv && typeof pv.valeur === 'number' && pv.valeur > 300 && !S.bilanP.prixNeufM2) { S.bilanP.prixNeufM2 = pv.valeur; S.bilanP.prixNeufSource = `vérifié par l'agent IA : ${pv.source || 'source non citée'}`; }
+  if (pv && typeof pv.valeur === 'number' && pv.valeur > 300 && !S.bilanP.prixNeufM2) { S.bilanP.prixNeufM2 = pv.valeur; S.bilanP.prixNeufSource = `vérifié par nos agents : ${pv.source || 'source non citée'}`; }
   recompute();
 }
 // Points faux retirés, points trouvés par l'agent ajoutés (recalculé à chaque recompute)
@@ -452,7 +473,7 @@ function corrigerConstats() {
   const G = ['bloquant', 'majeur', 'mineur', 'info'];
   for (const a of c.constats_ajoutes || []) {
     if (!a?.titre) continue;
-    S.constats.push({ domaine: a.domaine || 'Agent IA', gravite: G.includes(a.gravite) ? a.gravite : 'mineur', titre: a.titre, detail: a.detail || '', source: `Agent IA · ${a.source || 'source non citée'}`, agent: true });
+    S.constats.push({ domaine: a.domaine || 'Vérification', gravite: G.includes(a.gravite) ? a.gravite : 'mineur', titre: a.titre, detail: a.detail || '', source: `Vérification · ${a.source || 'source non citée'}`, agent: true });
   }
   S.constats.sort((x, y) => G.indexOf(x.gravite) - G.indexOf(y.gravite));
 }
@@ -462,10 +483,12 @@ function bilanAgent(r, parDefaut) {
   if (!pg || !(pg.logements > 0 || pg.surface_plancher_m2 > 0)) return null;
   const mais = /maison|individu/i.test(pg.typologie || '');
   const sdp = pg.surface_plancher_m2 > 0 ? pg.surface_plancher_m2 : pg.logements * (mais ? 105 : 68);
-  try { const b = A.bilan(sdp, r, S.dvf, S.idf, { ...S.bilanP, parcelArea: S.parcelArea, reglesParDefaut: parDefaut && !S.reglesAgent?.length, typo: mais ? 'maisons' : 'collectif', nbLots: mais && pg.logements > 0 ? pg.logements : null }); return b && { ...b, programme: pg, sdpAgent: sdp }; }
+  const n = x => typeof x === 'number' && isFinite(x) && x >= 0 ? x : null;
+  try { const b = A.bilan(sdp, r, S.dvf, S.idf, { ...S.bilanP, parcelArea: S.parcelArea, reglesParDefaut: parDefaut && !S.reglesAgent?.length, typo: mais ? 'maisons' : 'collectif', nbLots: mais && pg.logements > 0 ? pg.logements : null,
+    places: n(pg.places_stationnement), placesSousSol: n(pg.places_sous_sol), logementsSociaux: n(pg.logements_sociaux) }); return b && { ...b, programme: pg, sdpAgent: sdp }; }
   catch (e) { console.warn(e); return null; }
 }
-const bandeauAgent = html => S.avecAgent && S.agent && !S.agent.resultat ? `<div class="card"><p class="err" style="margin:0">L'agent IA n'a pas pu conclure sa vérification${S.agent.erreur ? ` (${esc(S.agent.erreur)})` : S.agent.statut ? ` (${esc(S.agent.statut)})` : ''} : ce qui suit n'a pas été vérifié et ne doit pas être transmis tel quel.</p></div>` : S.agent?.resultat ? `<div class="card" style="border-left:4px solid var(--ok,#2e7d32)"><h2 style="margin-bottom:4px">Vérifié par l'agent IA <span class="tag">confiance ${esc(S.agent.resultat.confiance || '?')}</span></h2>${html}</div>` : '';
+const bandeauAgent = html => S.avecAgent && S.agent && !S.agent.resultat ? `<div class="card"><p class="err" style="margin:0">La vérification n'a pas pu aboutir${S.agent.erreur ? ` (${esc(S.agent.erreur)})` : S.agent.statut ? ` (${esc(S.agent.statut)})` : ''} : ce qui suit n'a pas été vérifié et ne doit pas être transmis tel quel.</p></div>` : S.agent?.resultat ? `<div class="card" style="border-left:4px solid var(--ok,#2e7d32)"><h2 style="margin-bottom:4px">Vérifié par l'agent IA <span class="tag">confiance ${esc(S.agent.resultat.confiance || '?')}</span></h2>${html}</div>` : '';
 
 async function readReglement(force) {
   const id = runId;
@@ -500,14 +523,14 @@ async function readReglement(force) {
     if (!S.zp) { S.rulesState = 'zone-introuvable'; appliquerSocial(); recompute(); finish(); return; }
     const key = apiKey();
     if (key) {
-      S.rulesState = 'ia'; render(); status(`Claude lit les pages ${S.zp.debut} à ${S.zp.fin} du règlement (zone ${esc(S.zone.properties.libelle)})…`, 80);
+      S.rulesState = 'ia'; render(); status(`Lecture du règlement…`, 80);
       try {
         S.rules = { ...await R.aiRules(key, S.zone.properties.libelle, S.zp, S.gpu.details?.title), epaisseur: S.rules.epaisseur };
         S.rulesState = 'ok-ia';
       } catch (err) {
         // Clé refusée, quota, réseau : on retombe sur la lecture par mots-clés
         S.rules = { ...R.regexRules(S.zp.texte, S.zone.properties.libelle), epaisseur: S.rules.epaisseur };
-        S.rulesState = 'ok-motifs'; S.rulesErr = `Claude indisponible (${err.message}) : lecture par mots-clés à la place.`;
+        S.rulesState = 'ok-motifs'; S.rulesErr = `Lecture détaillée indisponible (${err.message}) : lecture par mots-clés à la place.`;
       }
     } else {
       S.rules = { ...R.regexRules(S.zp.texte, S.zone.properties.libelle), epaisseur: S.rules.epaisseur };
@@ -547,9 +570,9 @@ async function finish() {
   const id = runId;
   const key = apiKey();
   if (!S.webDiffere) lancerTrous(id);
-  if (key && S.webP && !S.web) { status('Recherche web en cours, Claude attend ses résultats…', 90); await Promise.race([S.webP, new Promise(r => setTimeout(r, 45000))]); if (id !== runId) return; }
+  if (key && S.webP && !S.web) { status('Analyse en cours…', 90); await Promise.race([S.webP, new Promise(r => setTimeout(r, 45000))]); if (id !== runId) return; }
   if (key && (!S.synthAI || !S.partiIA)) {
-    S.aiState = 'en-cours'; render(); status('Claude relie les constats et raisonne l\'implantation…', 92);
+    S.aiState = 'en-cours'; render(); status('Analyse en cours…', 92);
     const doss = dossier();
     await Promise.all([
       S.synthAI ? null : A.aiSynthese(key, doss).then(j => { S.synthAI = j; S.aiState = 'ok'; }).catch(err => { S.aiState = 'erreur'; S.aiErr = err.message; }),
@@ -578,7 +601,7 @@ async function relire(id, key) {
     if (id !== runId) return;
   }
   if (key && !S.relIA) {
-    S.relState = 'ia'; render(); status('Claude relit tout le dossier…', 97);
+    S.relState = 'ia'; render(); status('Analyse en cours…', 97);
     try { S.relIA = await RL.relecteurIA(key, dossier(), S.controles, S.annexes); }
     catch (e) { S.relErr = e.message; }
     if (id !== runId) return;
@@ -592,15 +615,13 @@ function vAgent() {
   const A_ = S.agent;
   if (!A_) return '';
   const r = A_.resultat;
-  if (!r) return `<div class="card"><h2>Vérification par l'agent IA <span class="tag">${esc(A_.statut)}</span></h2>
-    ${A_.erreur ? `<p class="err">${esc(A_.erreur)}</p>` : `<p class="hint" style="margin:0 0 6px">${A_.nb || 0} étape(s)${A_.cout != null ? ` · ${fmt(A_.cout, 2)} $` : ''}. L'agent travaille, vous pouvez continuer à lire.</p>`}
-    ${(A_.etapes || []).slice(-6).map(e => `<div class="hint">· ${esc(e.outil)} : ${esc(e.quoi)}</div>`).join('')}
-    ${A_.dernier ? `<p class="hint">${esc(A_.dernier)}</p>` : ''}</div>`;
+  if (!r) return `<div class="card"><h2>Vérification aux sources officielles</h2>
+    ${A_.erreur ? `<p class="err">${esc(A_.erreur)}</p>` : `<div class="loader-l"><span class="spin"></span> Vérification en cours · ${chrono(S.startedAt)}</div>`}</div>`;
   const vc = /défavorable/.test(r.verdict) ? 'bloquant' : /difficile|conditions/.test(r.verdict) ? 'majeur' : 'info';
-  return `<div class="card"><h2>Vérification par l'agent IA <span class="tag">confiance ${esc(r.confiance || '?')}${A_.cout != null ? ` · ${fmt(A_.cout, 2)} $` : ''}</span></h2>
+  return `<div class="card"><h2>Vérification aux sources officielles <span class="tag">confiance ${esc(r.confiance || '?')}</span></h2>
     <div class="f ${vc}"><div class="t">${esc(r.verdict)}${r.verdict_change ? ' (verdict corrigé)' : ''}</div><div class="d">${esc(r.resume)}</div></div>
     ${r.capacite?.programme ? `<p style="font-size:14px;margin:6px 0"><b>Capacité :</b> ${esc(r.capacite.programme)} <span class="hint">(${esc(r.capacite.base || '')}${r.capacite.detail ? ' : ' + esc(r.capacite.detail) : ''})</span></p>` : ''}
-    ${r.corrections?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">Corrigé</h3>${r.corrections.map(c => `<div class="f majeur"><div class="t">${esc(c.donnee)}</div><div class="d">Le site disait : ${esc(c.valeur_site)}. Vérifié : <b>${esc(c.valeur_verifiee)}</b></div><div class="s">${lien(c.source)}</div></div>`).join('')}` : ''}
+    ${r.corrections?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">Corrigé</h3>${r.corrections.map(c => `<div class="f majeur"><div class="t">${esc(c.donnee)}</div><div class="d">Première lecture : ${esc(c.valeur_site)}. Vérifié : <b>${esc(c.valeur_verifiee)}</b></div><div class="s">${lien(c.source)}</div></div>`).join('')}` : ''}
     ${r.ajouts?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">Trouvé en plus</h3>${r.ajouts.map(c => `<div class="f mineur"><div class="t">${esc(c.sujet)} : ${esc(c.constat)}</div><div class="d">${esc(c.consequence)}</div><div class="s">${lien(c.source)}</div></div>`).join('')}` : ''}
     ${r.obligations?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">Ce que le projet devra respecter (${r.obligations.length})</h3>${r.obligations.map(o => `<div class="f ${o.statut === 's\'applique' ? 'majeur' : o.statut === 'à vérifier' ? 'mineur' : 'info'}"><div class="t">${esc(o.sujet)} : ${esc(o.regle)} <span class="tag">${esc(o.statut || '')}</span>${o.dans_le_dossier === false ? ' <span class="tag">absent du dossier</span>' : ''}</div>${o.consequence ? `<div class="d">${esc(o.consequence)}</div>` : ''}<div class="s">${lien(o.source)}</div></div>`).join('')}` : ''}
     ${r.a_faire?.length ? `<h3 style="margin:10px 0 4px;font-size:14px">À faire</h3><ol class="l">${r.a_faire.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
@@ -614,7 +635,7 @@ async function relaisPost(chemin, corps) {
   let r = await go(false);
   if (r.status === 401) r = await go(true);
   const j = await r.json().catch(() => ({}));
-  if (j.code_agent) { store.set('codeAgent', null); throw new Error(`${j.error}. Le code vous sera redemandé au prochain lancement de l'agent.`); }
+  if (j.code_agent) { store.set('codeAgent', null); throw new Error(`${j.error}. Le code vous sera redemandé à la prochaine analyse approfondie.`); }
   if (!r.ok) throw new Error(j.error?.message || j.error || `relais ${r.status}`);
   return j;
 }
@@ -625,7 +646,7 @@ async function lancerAgent() {
   const id = runId, sess = S;
   S.ia = true; S.agent = { statut: 'préparation' }; render();
   // L'agent doit recevoir tout ce qu'on a collecté : on attend la recherche web et les recherches ciblées (2 min au plus)
-  status('Préparation du dossier pour l\'agent IA…', 96);
+  status('Analyse approfondie en cours…', 96);
   await Promise.race([Promise.allSettled([S.webP, S.trousP].filter(Boolean)), new Promise(r => setTimeout(r, 120000))]);
   if (id !== runId) return;
   // 1. lecture du règlement et synthèse par Claude (via le relais), pour donner à l'agent le meilleur dossier
@@ -648,7 +669,7 @@ async function lancerAgent() {
     window.__agentSession = r.session;
     render(); majStatut();
     suivreAgent(sess);
-  } catch (e) { sess.agent = { statut: 'erreur', erreur: /chemin non autoris|ANTHROPIC|LOGS/i.test(e.message) ? `L'agent n'est pas encore activé sur le relais (${e.message}).` : e.message }; render(); majStatut(); }
+  } catch (e) { sess.agent = { statut: 'erreur', erreur: /chemin non autoris|ANTHROPIC|LOGS/i.test(e.message) ? `L'analyse approfondie n'est pas disponible pour le moment (${e.message}).` : e.message }; render(); majStatut(); }
 }
 // Le rapport complet, tel que le client le recevrait, en texte (sans nom de client ni de société : il part au journal)
 function texteRapport(s) {
@@ -725,6 +746,7 @@ function dossier() {
     bilan: S.bilan && { prix_vente_m2: S.bilan.prixNeuf, ca_ht: Math.round(S.bilan.caHT), charge_fonciere: Math.round(S.bilan.charge), prix_terrain_max: Math.round(S.bilan.prixTerrain) },
     marche_dvf: S.dvf,
     assainissement: S.assain,
+    reseau_de_chaleur: S.chaleur,
     archeologie_inrap_autour: S.archeo,
     pieces_du_plu: { date_du_document: datePLU()?.toISOString().slice(0, 10) || null, padd_passages_du_secteur: S.padd?.passages || null, dispositions_generales: S.dg?.passages || null, oap_exigences: S.oap?.exigences || null },
     scot: S.scot && !S.scot.erreur ? { ...S.scot, date: S.scot.date?.toISOString().slice(0, 10) || null } : null,
@@ -767,30 +789,29 @@ function render() {
   bind();
 }
 
+// Attente de l'analyse approfondie : un loader et le temps écoulé, rien de technique (le détail est au journal)
+const DUREE_APPROFONDIE = 10; // minutes, ordre de grandeur constaté
+const chrono = t0 => { const s_ = Math.max(0, Math.round((Date.now() - (t0 ? +new Date(t0) : Date.now())) / 1000)); return `${Math.floor(s_ / 60)} min ${String(s_ % 60).padStart(2, '0')} s`; };
 function vAttenteAgent() {
-  const p = S.parcel.properties, A_ = S.agent;
-  const l = (ok, txt) => `<li style="margin:3px 0">${ok === true ? '✓' : ok === false ? '○' : '…'} ${txt}</li>`;
-  const nWeb = S.web ? (S.web.elements?.length || 0) + (S.web.recherches || []).reduce((n, r) => n + (r.resultats?.length || 0), 0) : 0;
-  return `<div class="card"><h2>Analyse avec l'agent IA · ${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}</h2>
-    <p style="margin:0 0 8px;font-size:14px">Le rapport s'affichera quand l'agent aura relu et vérifié tout le dossier aux sources. Comptez quelques minutes ; vous pouvez laisser la page ouverte.</p>
-    <ul style="list-style:none;padding:0;margin:0;font-size:14px">
-      ${l(S.dureeAnalyse != null ? true : null, `Collecte des données publiques${S.dureeAnalyse != null ? ` (${S.dureeAnalyse} s)` : ''}`)}
-      ${l(S.webEtat === 'ok' ? true : S.webEtat === 'erreur' ? true : null, S.webEtat === 'ok' ? `Recherche web (${nWeb} résultats)` : S.webEtat === 'erreur' ? 'Recherche web indisponible' : 'Recherche web')}
-      ${l(A_?.session ? true : A_ ? null : false, 'Préparation du dossier pour l\'agent')}
-      ${l(A_?.session ? null : false, `Vérification par l'agent${A_?.nb ? ` : ${A_.nb} étapes` : ''}`)}
-    </ul>
-    ${(A_?.etapes || []).slice(-5).map(e => `<div class="hint">· ${esc(e.outil)} : ${esc(String(e.quoi).slice(0, 110))}</div>`).join('')}</div>`;
+  const p = S.parcel.properties;
+  const ecoule = (Date.now() - +new Date(S.startedAt)) / 60000;
+  const reste = Math.max(1, Math.round(DUREE_APPROFONDIE - ecoule));
+  return `<div class="card attente"><h2>Analyse approfondie · ${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}</h2>
+    <div class="loader"><span class="spin"></span><div><div class="loader-t" id="chrono">${chrono(S.startedAt)}</div><div class="hint">${ecoule < DUREE_APPROFONDIE ? `Encore ${reste} minute${reste > 1 ? 's' : ''} environ` : 'Presque terminé'}</div></div></div>
+    <p style="margin:10px 0 0;font-size:14px">Nos agents lisent le plan local d'urbanisme en entier et vérifient chaque point du dossier aux sources officielles. Le rapport s'affichera à la fin, en une dizaine de minutes. Vous pouvez laisser la page ouverte.</p></div>`;
 }
+// Le chronomètre avance chaque seconde sans tout redessiner
+setInterval(() => { const c = document.getElementById('chrono'); if (c && S?.startedAt) c.textContent = chrono(S.startedAt); }, 1000);
 
 function vSynthese() {
   const s = S.picks[S.selIdx], z = S.zone?.properties, p = S.parcel.properties, ag = S.agent?.resultat;
   const syn = ag?.verdict ? { ...(S.synthAI || S.synth), verdict: ag.verdict, synthese: ag.resume || (S.synthAI || S.synth).synthese } : (S.synthAI || S.synth);
-  const ai = ag?.verdict ? `<span class="tag">Vérifié par l'agent IA${ag.verdict_change ? ' · verdict corrigé' : ''}</span>` : S.synthAI ? '<span class="tag">Analyse Claude</span>' : S.aiState === 'en-cours' ? '<span class="tag">Claude analyse…</span>' : '<span class="tag">Synthèse automatique</span>';
+  const ai = ag?.verdict ? `<span class="tag">Vérifié par nos agents${ag.verdict_change ? ' · verdict corrigé' : ''}</span>` : S.synthAI ? '<span class="tag">Analyse approfondie</span>' : S.aiState === 'en-cours' ? '<span class="tag">Analyse en cours…</span>' : '<span class="tag">Synthèse automatique</span>';
   return `
   ${S.agent?.resultat ? '' : bandeauAgent('')}<div class="card"><h2>${(S.membres?.length || 1) > 1 ? `${S.membres.length} parcelles` : 'Parcelle'} ${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}${S.label ? ` · ${esc(S.label)}` : ''}</h2>
     ${S.adresseDoute?.length ? `<p class="err" style="margin:0 0 6px">Adresse à confirmer : ${esc(S.adresseDoute.join(', '))}. Cliquez sur la bonne parcelle si ce n'est pas elle.</p>` : S.approx ? `<p class="hint" style="margin:0 0 6px">Adresse sans numéro : la parcelle la plus proche du point de la rue a été retenue. Cliquez sur la bonne parcelle si ce n'est pas elle.</p>` : ''}
     <p class="hint" style="margin:0 0 8px">${S.ajout ? '<b>Cliquez sur la carte</b> sur une parcelle pour l\'ajouter (ou la retirer). ' : ''}<button class="ghost" id="btnAjout">${S.ajout ? 'Terminer la sélection' : 'Ajouter ou retirer des parcelles voisines'}</button>${(S.membres?.length || 1) > 1 ? ` Terrain de ${fmt(S.parcelArea)} m² au total.` : ''}</p>
-    ${ag?.capacite?.programme ? `<div class="huge">${esc(ag.capacite.programme)}</div><div class="hint" style="margin-top:2px">Capacité vérifiée par l'agent IA (${esc(ag.capacite.base || '')})${ag.capacite.detail ? ' : ' + esc(ag.capacite.detail) : ''}</div>` : (() => {
+    ${ag?.capacite?.programme ? `<div class="huge">${esc(ag.capacite.programme)}</div><div class="hint" style="margin-top:2px">Capacité vérifiée par nos agents (${esc(ag.capacite.base || '')})${ag.capacite.detail ? ' : ' + esc(ag.capacite.detail) : ''}</div>` : (() => {
       const nomZ = `${/^zone/i.test(z?.libelle || '') ? '' : 'Zone '}${z?.libelle || ''}`;
       const psmv = S.constats.some(c => c.psmv), occ = S.constats.some(c => c.occupe), defRegles = S.constats.some(c => c.fiabilite && c.gravite !== 'info');
       if (S.bloque) return `<div class="huge">${esc(nomZ)} : ${z.typezone === 'AUs' ? 'urbanisable plus tard' : 'non constructible'}</div><div class="hint" style="margin-top:2px">${z.cc ? 'Secteur non constructible de la carte communale' : `Zone ${z.typezone === 'A' ? 'agricole' : z.typezone === 'N' ? 'naturelle' : 'à urbaniser fermée'}`} : construction neuve en principe interdite${z.typezone === 'AUs' ? " tant que le PLU n'a pas ouvert la zone" : ''}.${z.partParcelle && z.partParcelle < 0.98 ? ` Cette zone couvre ${fmt(100 * z.partParcelle)} % du terrain (${fmt(z.aireParcelle)} m²).` : ''}${S.oap?.logements ? ` Si la zone s'ouvre, l'OAP fixe le programme : environ ${S.oap.logements} logements${S.oap.typologie === 'individuel' ? ' individuels' : S.oap.typologie === 'collectif' ? ' collectifs' : ''}.` : z.typezone === 'AUs' ? ' Les règles de gabarit seront écrites à l\'ouverture de la zone : aucun volume ne peut être calculé aujourd\'hui.' : s ? ` Calcul théorique si la zone s'ouvrait : ${fmt(s.sdp)} m².` : ''}${S.oap?.densite && S.oap?.logements ? ` Densité de l'OAP : ${fmt(S.oap.densite, 1)} logements/ha.` : ''}</div>`;
@@ -817,7 +838,7 @@ function vSynthese() {
   ${vRelecture()}
   <div class="card"><h2>Points principaux</h2>${S.constats.filter(c => c.gravite !== 'info').slice(0, 6).map(fItem).join('') || '<p class="empty">Aucun point bloquant ou majeur détecté.</p>'}</div>
   ${syn.verifications?.length ? `<div class="card"><h2>À vérifier</h2><ul class="l">${syn.verifications.map(v => `<li>${esc(v)}</li>`).join('')}</ul></div>` : ''}
-  ${S.aiState === 'erreur' ? `<p class="err">Analyse Claude indisponible : ${esc(S.aiErr)}</p>` : ''}
+  ${S.aiState === 'erreur' ? `<p class="err">Analyse approfondie indisponible : ${esc(S.aiErr)}</p>` : ''}
   ${S.agent ? '' : vAgent()}`;
 }
 
@@ -826,12 +847,12 @@ const bilanTxt = b => b.alerte === 'non-rentable' ? '<b>non rentable à ce prix<
 function vRelecture() {
   const ia = S.relIA, ctrl = S.controles || [], ann = (S.annexes || []).filter(a => a.extraits?.length);
   const liste = ia ? ia.doutes : ctrl;
-  const head = ia ? `<span class="tag">Relu par Claude · confiance ${esc(ia.confiance)}</span>` : `<span class="tag">Contrôles automatiques</span>`;
+  const head = ia ? `<span class="tag">Relu en détail · confiance ${esc(ia.confiance)}</span>` : `<span class="tag">Contrôles automatiques</span>`;
   return `<div class="card"><h2>Relecture : ${liste.length ? `${liste.length} point(s) à vérifier` : 'aucune incohérence repérée'} ${head}</h2>
     ${ia ? `<p style="margin:0 0 6px;font-size:14px">${esc(ia.resume)}</p>` : ''}
     ${liste.map(d => `<div class="f ${GR[d.gravite] || 'mineur'}"><div class="t">${esc(d.point)}</div><div class="d">${esc(d.pourquoi)}</div>${d.a_faire ? `<div class="p">${esc(d.a_faire)}</div>` : ''}<div class="s">${esc(d.source)}</div></div>`).join('')}
     ${ann.length ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:14px">Mentions trouvées dans les annexes du PLU (${ann.reduce((n, a) => n + a.extraits.length, 0)})</summary>${ann.map(a => a.extraits.map(x => `<div class="f info"><div class="t">${esc(x.quoi)} · ${esc(annexeNom(a.doc))}, p. ${x.page}</div><div class="d">« ${esc(x.texte)} »</div><div class="s"><a href="${esc(a.url)}" target="_blank" rel="noopener">Ouvrir l'annexe</a></div></div>`).join('')).join('')}</details>` : ''}
-    <p class="hint">${S.relState === 'annexes' ? 'Lecture des annexes en cours…' : S.relState === 'ia' ? 'Claude relit le dossier…' : `${(S.annexes || []).filter(a => a.lu).length} annexe(s) lue(s) sur ${(S.annexes || []).length}.`}${S.relErr ? ` Relecteur Claude indisponible : ${esc(S.relErr)}` : ''}</p></div>`;
+    <p class="hint">${S.relState === 'annexes' ? 'Lecture des annexes en cours…' : S.relState === 'ia' ? 'Relecture en cours…' : `${(S.annexes || []).filter(a => a.lu).length} annexe(s) lue(s) sur ${(S.annexes || []).length}.`}${S.relErr ? ` Relecteur Claude indisponible : ${esc(S.relErr)}` : ''}</p></div>`;
 }
 
 function vTrous() {
@@ -867,7 +888,7 @@ function vWeb() {
 }
 
 function rulesBadge() {
-  return ({ 'attente': 'en attente', 'pdf': 'lecture du PDF…', 'ia': 'Claude lit le règlement…', 'ok-ia': 'lues par Claude, avec articles', 'ok-motifs': 'lues par mots-clés, à vérifier', 'rnu': "règles nationales (RNU)", 'cc': 'carte communale : règles nationales (RNU)', 'pas-de-zone': 'pas de zone trouvée, valeurs par défaut', 'pas-de-pdf': 'règlement introuvable, valeurs par défaut', 'zone-introuvable': 'zone absente du PDF, valeurs par défaut', 'erreur': 'erreur de lecture, valeurs par défaut' })[S.rulesState] || S.rulesState;
+  return ({ 'attente': 'en attente', 'pdf': 'lecture du PDF…', 'ia': 'lecture du règlement…', 'ok-ia': 'lues en détail, avec articles', 'ok-motifs': 'lues par mots-clés, à vérifier', 'rnu': "règles nationales (RNU)", 'cc': 'carte communale : règles nationales (RNU)', 'pas-de-zone': 'pas de zone trouvée, valeurs par défaut', 'pas-de-pdf': 'règlement introuvable, valeurs par défaut', 'zone-introuvable': 'zone absente du PDF, valeurs par défaut', 'erreur': 'erreur de lecture, valeurs par défaut' })[S.rulesState] || S.rulesState;
 }
 
 const RULE_FIELDS = [
@@ -882,7 +903,7 @@ function vRegles() {
   const links = Object.entries(d?.writingMaterials || {}).filter(([n]) => /reglement|oap/i.test(n)).slice(0, 6).map(([n, u]) => /^https:\/\//.test(u) ? `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a></li>` : '').join('');
   const busy = ['pdf', 'ia'].includes(S.rulesState);
   const RA = S.reglesAgent || [];
-  return `${bandeauAgent(RA.length ? `<p class="hint" style="margin:0 0 4px">Règles relues à la source par l'agent et reprises dans les calculs :</p><ul class="l">${RA.map(x => `<li><b>${esc(x.nom)}</b> : ${x.apres == null ? 'non réglementé' : esc(fmt(x.apres, 1))}${x.avant !== x.apres && x.avant != null ? ` <span class="hint">(le site avait ${esc(fmt(x.avant, 1))})</span>` : ''} <span class="hint">${lien(x.source)}</span></li>`).join('')}</ul>` : `<p class="hint" style="margin:0">L'agent n'a corrigé aucune règle chiffrée. Ses vérifications sont dans l'onglet Synthèse.</p>`)}
+  return `${bandeauAgent(RA.length ? `<p class="hint" style="margin:0 0 4px">Règles vérifiées à la source et reprises dans les calculs :</p><ul class="l">${RA.map(x => `<li><b>${esc(x.nom)}</b> : ${x.apres == null ? 'non réglementé' : esc(fmt(x.apres, 1))}${x.avant !== x.apres && x.avant != null ? ` <span class="hint">(le site avait ${esc(fmt(x.avant, 1))})</span>` : ''} <span class="hint">${lien(x.source)}</span></li>`).join('')}</ul>` : `<p class="hint" style="margin:0">L'agent n'a corrigé aucune règle chiffrée. Ses vérifications sont dans l'onglet Synthèse.</p>`)}
   <div class="card"><h2>Document d'urbanisme</h2>
     ${S.gpu.docs.length ? `<div class="big">${esc(S.gpu.docs[0].du_type)} ${d?.effectiveStatus === 'EN_VIGUEUR' ? '<span class="tag">En vigueur</span>' : ''}</div>
     <p style="margin:4px 0 8px">${esc(d?.title || S.gpu.docs[0].grid_title)}</p>
@@ -897,7 +918,7 @@ function vRegles() {
     <div class="rules">${RULE_FIELDS.map(([k, lab]) => `<label for="r-${k}">${esc(lab)}</label><input id="r-${k}" type="number" step="any" value="${esc(S.rules[k])}" data-rule="${k}">${k !== 'epaisseur' && !['entreBatimentsMin', 'prospectVoieAjout'].includes(k) ? `<div class="src">${esc(S.rules[SRC_KEY[k] || k + 'Source'] || '')}</div>` : ''}`).join('')}</div>
     <p class="hint">Modifiez une valeur : le gabarit, les scénarios et le bilan se recalculent aussitôt.</p>
     <div class="row" style="justify-content:flex-start;margin-top:8px">
-      <button id="btnRead" ${busy ? 'disabled' : ''}>${apiKey() ? 'Relire le règlement avec Claude' : 'Relire le règlement (mots-clés)'}</button>
+      <button id="btnRead" ${busy ? 'disabled' : ''}>${apiKey() ? 'Relire le règlement en détail' : 'Relire le règlement (mots-clés)'}</button>
     </div>
   </div>
   ${vTrous()}
@@ -909,7 +930,7 @@ function vContraintes() {
   for (const c of S.constats) (groups[c.domaine] ||= []).push(c);
   const r = S.risques;
   const ret = S.constatsRetires || [], aj = S.constats.filter(c => c.agent);
-  return `${bandeauAgent(`<p style="margin:0;font-size:14px">${aj.length ? `${aj.length} point(s) ajouté(s) par l'agent (marqués « Agent IA »). ` : ''}${ret.length ? `${ret.length} point(s) retiré(s) car faux ou sans objet : ${ret.map(c => esc(c.titre)).join(' ; ')}.` : 'Aucun point du site n\'a été jugé faux.'}</p>`)}
+  return `${bandeauAgent(`<p style="margin:0;font-size:14px">${aj.length ? `${aj.length} point(s) ajouté(s) à la vérification (marqués « Vérification »). ` : ''}${ret.length ? `${ret.length} point(s) retiré(s) car faux ou sans objet : ${ret.map(c => esc(c.titre)).join(' ; ')}.` : 'Aucun point du site n\'a été jugé faux.'}</p>`)}
   ${Object.entries(groups).map(([d, l]) => `<div class="card"><h2>${esc(d)}</h2>${l.map(fItem).join('')}</div>`).join('')}
   ${vTrous()}
   ${vWeb()}
@@ -959,7 +980,7 @@ function vImplantation() {
   if (!S.picks.length) return `${bandeauAgent(S.agent?.resultat?.capacite?.programme ? `<p style="margin:0;font-size:14px"><b>Programme retenu : ${esc(S.agent.resultat.capacite.programme)}</b></p>` : '')}<div class="card"><p>Aucune implantation possible avec les règles retenues : la zone constructible au sol est trop petite après les reculs. Vérifiez les reculs dans l'onglet Règles.</p></div>`;
   const s = S.picks[S.selIdx], P = S.partiIA || S.parti, cap = S.agent?.resultat?.capacite;
   return `${bandeauAgent(`${cap?.programme ? `<p style="margin:0;font-size:14px"><b>Programme retenu : ${esc(cap.programme)}</b> <span class="hint">(${esc(cap.base || '')}${cap.detail ? ' : ' + esc(cap.detail) : ''})</span></p>` : ''}<p class="hint" style="margin:4px 0 0">Les scénarios ci-dessous sont des enveloppes géométriques recalculées avec les règles vérifiées. ${S.bloque ? 'La zone n\'est pas constructible aujourd\'hui : ces volumes sont théoriques.' : 'Le programme retenu par l\'agent prime.'}</p>`)}
-  ${P?.decisions?.length ? `<div class="card"><h2>Parti d'aménagement <span class="tag">${P.source === 'claude' ? 'Raisonnement Claude' : 'Raisonnement par règles'}</span></h2>
+  ${P?.decisions?.length ? `<div class="card"><h2>Parti d'aménagement <span class="tag">${P.source === 'claude' ? 'Raisonnement approfondi' : 'Raisonnement par règles'}</span></h2>
     <p style="margin:0 0 8px;font-size:14px"><b>${esc(P.phrase_cle)}</b></p>
     <ul class="l">${P.decisions.map(x => `<li><b>${esc(x.theme)}</b> : ${esc(x.decision)} <span class="hint">${esc(x.parce_que)}</span></li>`).join('')}</ul>
     ${P.arbitrages?.length ? `<p class="hint">Arbitrage : ${P.arbitrages.map(esc).join(' ')}</p>` : ''}</div>` : ''}
@@ -989,17 +1010,17 @@ function vBilan() {
   const b = S.bilan, d = S.dvf;
   const mk = D.horsDVF(S.parcel.properties.code_dep) ? "DVF ne couvre pas ce département (Alsace-Moselle, livre foncier, ou Mayotte) : saisissez un prix de vente ci-dessous." : !d ? 'Prix DVF indisponible (service injoignable) : saisissez un prix de vente ci-dessous.' : d.appartements ? `Appartements anciens : médiane ${fmt(d.appartements.median)} €/m² (${d.appartements.n} ventes, ${fmt(d.appartements.p25)} à ${fmt(d.appartements.p75)})` : `Moins de 10 ventes d'appartements autour${d?.peuDeVentes ? ` (${d.peuDeVentes})` : ''} : pas de prix de référence fiable, saisissez-en un ci-dessous.`;
   const BA = S.bilanAgent;
-  return `${bandeauAgent(BA ? `<p style="margin:0 0 6px;font-size:14px">Bilan refait sur le programme retenu par l'agent : <b>${BA.programme.logements ? `${fmt(BA.programme.logements)} logements` : ''}${BA.programme.typologie ? ` (${esc(BA.programme.typologie)})` : ''}, ${fmt(BA.sdpAgent)} m² de plancher</b>${S.bloque ? ', si la zone s\'ouvre' : ''}. <span class="hint">${lien(BA.programme.source || '')}</span></p>
+  return `${bandeauAgent(BA ? `<p style="margin:0 0 6px;font-size:14px">Bilan refait sur le programme vérifié : <b>${BA.programme.logements ? `${fmt(BA.programme.logements)} logements` : ''}${BA.programme.typologie ? ` (${esc(BA.programme.typologie)})` : ''}, ${fmt(BA.sdpAgent)} m² de plancher</b>${S.bloque ? ', si la zone s\'ouvre' : ''}. <span class="hint">${lien(BA.programme.source || '')}</span></p>
     <table class="b"><tr><td>Prix de vente (${esc(BA.prixSource)})</td><td>${fmt(BA.prixNeuf)} €/m²</td></tr><tr><td>Chiffre d'affaires HT</td><td>${fmt(BA.caHT / 1000)} k€</td></tr><tr><td>− Marge, construction, VRD, honoraires, taxes, frais</td><td>${fmt((BA.caHT - BA.charge) / 1000)} k€</td></tr><tr class="tot"><td>Prix maximum du terrain (hors frais)</td><td>${BA.alerte === 'non-rentable' ? 'non rentable à ce prix' : fmt(BA.prixTerrain / 1000) + ' k€'}</td></tr></table>` : `<p class="hint" style="margin:0">L'agent n'a pas fixé de programme : le bilan ci-dessous suit le scénario affiché, avec les règles qu'il a vérifiées.${S.bilanP.prixNeufSource ? ' Prix de vente vérifié par l\'agent.' : ''}</p>`)}
   <div class="card"><h2>Marché (DVF, ventes depuis ${d?.depuis || '—'} à moins de ${d?.rayon > 600 ? fmt(d.rayon / 1000, 1) + ' km' : '600 m'})</h2>${d?.rayon > 600 ? `<p class="hint" style="margin:0 0 6px">Trop peu de ventes à 600 m : la recherche a été élargie à ${fmt(d.rayon / 1000, 1)} km. Le prix reflète le secteur, pas la rue.</p>` : ''}<p style="margin:0;font-size:14px">${esc(mk)}${d?.appartementsNeufs ? `<br>Ventes en VEFA (neuf) : médiane ${fmt(d.appartementsNeufs.median)} €/m² (${d.appartementsNeufs.n} ventes)` : ''}${d?.maisons ? `<br>Maisons : médiane ${fmt(d.maisons.median)} €/m² (${d.maisons.n} ventes)` : ''}</p></div>
   ${b ? `<div class="card"><h2>Compte à rebours promoteur · scénario « ${esc(S.picks[S.selIdx].label)} »</h2>
     <table class="b">
       <tr><td>Surface habitable vendue (${fmt(b.nbLog)} logements)</td><td>${fmt(b.shab)} m²</td></tr>
       <tr><td>Prix de vente (${esc(b.prixSource)})</td><td>${fmt(b.prixNeuf)} €/m²</td></tr>
-      ${b.shabSoc ? `<tr><td>dont logements sociaux vendus à un bailleur (${fmt(S.rules.logementSocial)} %, ${fmt(b.P.prixSocialM2)} €/m² HT)</td><td>${fmt(b.shabSoc)} m²</td></tr>` : ''}
+      ${b.shabSoc ? `<tr><td>dont ${fmt(b.nbSoc)} logement${b.nbSoc > 1 ? 's' : ''} socia${b.nbSoc > 1 ? 'ux' : 'l'} vendu${b.nbSoc > 1 ? 's' : ''} à un bailleur (${fmt(b.P.prixSocialM2)} €/m² HT)</td><td>${fmt(b.shabSoc)} m²</td></tr>` : ''}
       <tr><td>Chiffre d'affaires HT</td><td>${fmt(b.caHT / 1000)} k€</td></tr>
       <tr><td>− Marge (${b.P.marge} %)</td><td>${fmt(b.marge / 1000)} k€</td></tr>
-      <tr><td>− Construction${b.typo === 'maisons' ? ` (${fmt(b.P.coutMaisonM2)} €/m², maisons)` : ` (${fmt(b.P.coutTravauxM2)} €/m²${b.places ? `, dont ${b.places} places` : ''})`}</td><td>${fmt((b.bati + b.parking) / 1000)} k€</td></tr>
+      <tr><td>− Construction${b.typo === 'maisons' ? ` (${fmt(b.P.coutMaisonM2)} €/m², maisons)` : ` (${fmt(b.P.coutTravauxM2)} €/m²${b.places ? `, dont ${b.places} places${b.nbSousSol ? `, ${b.nbSousSol} en sous-sol` : ' en surface'}` : ''})`}</td><td>${fmt((b.bati + b.parking) / 1000)} k€</td></tr>
       <tr><td>− VRD et raccordements${b.typo === 'maisons' ? ` (${fmt(b.P.vrdLot)} € par maison)` : ` (${b.P.vrdCollectifPct} % des travaux)`}</td><td>${fmt(b.vrd / 1000)} k€</td></tr>
       <tr><td>− Honoraires techniques</td><td>${fmt(b.honoTech / 1000)} k€</td></tr>
       <tr><td>− Taxe d'aménagement</td><td>${fmt(b.ta / 1000)} k€</td></tr>
@@ -1016,16 +1037,18 @@ function vBilan() {
 
 function vRapport() {
   return `${bandeauAgent("")}<div class="card"><h2>Rapport de faisabilité</h2>
-    <p style="margin:0 0 10px;font-size:14px">Le rapport complet : note de synthèse pour le client, planche dessinée, avis et parti d'aménagement, volumétrie et scénarios, règles et contraintes avec parades, bilan promoteur de chaque scénario, ${S.agent?.resultat ? 'vérification par l\'agent IA, ' : ''}relecture et sources.</p>
+    <p style="margin:0 0 10px;font-size:14px">Le rapport complet : note de synthèse pour le client, planche dessinée, avis et parti d'aménagement, volumétrie et scénarios, règles et contraintes avec parades, bilan promoteur de chaque scénario, ${S.agent?.resultat ? 'vérification aux sources officielles, ' : ''}relecture et sources.</p>
     <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:8px">
       <button id="btnPrint">Imprimer / PDF</button><button id="btnApercu" class="ghost">Aperçu</button>
     </div>
-    ${S.agent && !S.agent.resultat ? '<p class="hint" style="margin:8px 0 0">L\'agent IA vérifie encore le dossier : sa vérification s\'ajoutera au rapport quand il aura fini.</p>' : ''}
+    ${S.agent && !S.agent.resultat ? '<p class="hint" style="margin:8px 0 0">La vérification est encore en cours : elle s\'ajoutera au rapport à la fin.</p>' : ''}
     <div id="apercu"></div></div>`;
 }
 
 function bind() {
-  out.querySelectorAll('[data-rule]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S.rules[i.dataset.rule] = v; S.rules[i.dataset.rule + 'Source'] = 'Saisi à la main'; S.synthAI = null; S.partiIA = null; S.selManuel = false; recompute(); } });
+  out.querySelectorAll('[data-rule]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S.rules[i.dataset.rule] = v; S.rules[i.dataset.rule + 'Source'] = 'Saisi à la main';
+      // une valeur saisie remplace la règle par paliers lue dans le texte, et une hauteur saisie se compte telle quelle
+      if (i.dataset.rule === 'stationnement') delete S.rules.stationnementPaliers; if (i.dataset.rule === 'logementSocial') delete S.rules.logementSocialPaliers; if (i.dataset.rule === 'hauteur') S.rules.combles = false; S.synthAI = null; S.partiIA = null; S.selManuel = false; recompute(); } });
   out.querySelectorAll('[data-bilan]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); S.bilanP[i.dataset.bilan] = isNaN(v) ? undefined : v; if (i.dataset.bilan === 'prixNeufM2') delete S.bilanP.prixNeufSource; recompute(); });
   out.querySelectorAll('[data-scen]').forEach(b => b.onclick = () => { S.selIdx = +b.dataset.scen; S.selManuel = true; recompute(); });
   $('#btnRead')?.addEventListener('click', () => readReglement(false).then(() => {}));

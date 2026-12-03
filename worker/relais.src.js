@@ -81,7 +81,9 @@ async function passValide(secret, pass) {
 // Comparaison à temps constant (empreintes HMAC de même longueur)
 async function codeValide(attendu, recu) {
   if (!attendu || !recu) return false;
-  const [a, b] = await Promise.all([signe(attendu, 'code'), signe(String(recu), 'code')]);
+  // casse, accents et espaces ignorés : « Stéphane », « stephane » et « STEPHANE » se valent
+  const norm = c => String(c).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  const [a, b] = await Promise.all([signe(norm(attendu), 'code'), signe(norm(recu), 'code')]);
   let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return d === 0;
 }

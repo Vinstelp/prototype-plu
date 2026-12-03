@@ -1,7 +1,7 @@
 // Agents d'analyse : chaque domaine produit des constats (gravité, source, parade),
 // puis un orchestrateur croise les constats entre domaines. Sans clé, tout est déterministe.
 // Avec une clé Claude, un orchestrateur IA rédige la synthèse et les conseils, et un juge vérifie les sources.
-import { askClaude } from './rules.js?v=1796292015';
+import { askClaude, placesExigees, socialExige } from './rules.js?v=1796332950';
 
 const G = { bloquant: 0, majeur: 1, mineur: 2, info: 3 };
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -155,6 +155,27 @@ export function analyse(ctx) {
       else if (pire.taux >= 85) add('Réseaux', 'mineur', `Station d'épuration proche de sa capacité (${pire.taux} %)`, `${liste} Une grosse opération peut devoir attendre un agrandissement.${nb}`, as.source, "Faire confirmer la station qui dessert le terrain et sa capacité de raccordement.");
       else add('Réseaux', 'info', 'Assainissement collectif sur la commune', `${liste}${nb}`, as.source, "Vérifier le zonage d'assainissement (annexe du PLU).");
     }
+  }
+  // Zonage d'assainissement et des eaux pluviales reporté au PLU (information surfacique sur le terrain)
+  const zAss = (gpu.infos || []).filter(p => /assainissement|eaux pluviales|pluvial/i.test(p.properties.libelle || ''));
+  if (zAss.length) add('Réseaux', 'info', `Zonage d'assainissement : ${zAss.map(p => (p.properties.libelle || '').replace(/\s+/g, ' ').trim().toLowerCase()).join(', ')}`,
+    "Le PLU reporte ici le zonage d'assainissement : il dit si le secteur relève du réseau collectif et quelles règles s'appliquent aux eaux de pluie. Il ne dit pas si la canalisation passe devant le terrain, ni sa nature (eaux usées seules, ou réseau unitaire qui mêle eaux usées et pluie).",
+    'Géoportail de l\'Urbanisme, informations du PLU', "Demander au service des eaux un plan des réseaux devant le terrain et les conditions de branchement.");
+  // Eaux pluviales : débit de fuite et rétention imposés par le règlement
+  const tR = (ctx.texteReglement || '').replace(/\s+/g, ' ');
+  const df = /(\d+(?:[,.]\d+)?)\s?l\s?\/\s?s\s?\/?\s?(?:ha|hectare)/i.exec(tR);
+  const ret = /rétention[^.]{0,80}?(?:sur (?:la|chaque|ladite) parcelle|à la parcelle)|infiltration[^.]{0,60}?(?:sur (?:la|chaque|ladite) parcelle|à la parcelle)/i.test(tR);
+  if (df || ret) add('Réseaux', 'mineur', `Eaux pluviales : ${df ? `débit de rejet limité à ${df[1].replace('.', ',')} l/s/ha` : ''}${df && ret ? ', ' : ''}${ret ? 'rétention et infiltration sur le terrain' : ''}`,
+    `Le règlement impose de gérer la pluie sur le terrain${df ? ` et de ne rejeter au plus que ${df[1].replace('.', ',')} litre(s) par seconde et par hectare` : ''}. Il faut un ouvrage de rétention (cuve, noue, bassin) dimensionné par un bureau d'études, et l'infiltration doit être testée sur place.`,
+    'Règlement de la zone', "Budgéter l'ouvrage de rétention et faire un test d'infiltration dès l'esquisse.");
+  // Réseau de chaleur (France Chaleur Urbaine)
+  const ch = ctx.chaleur;
+  if (ch && !ch.erreur) {
+    const nom = ch.name ? ` (${ch.name}${ch.gestionnaire ? `, ${ch.gestionnaire}` : ''})` : '';
+    if (ch.inPDP) add('Réseaux', 'majeur', `Raccordement obligatoire au réseau de chaleur${nom}`, "Le terrain est dans le périmètre de développement prioritaire d'un réseau de chaleur classé : un bâtiment neuf dont les besoins de chauffage dépassent le seuil fixé par la collectivité doit s'y raccorder (code de l'énergie, art. L.712-3). Cela fixe le mode de chauffage et ajoute des frais de raccordement.", ch.source, "Demander au gestionnaire le coût du raccordement et le seuil de puissance applicable.");
+    else if (ch.isEligible || (ch.distance != null && ch.distance <= 200)) add('Réseaux', 'mineur', `Réseau de chaleur à ${ch.distance != null ? `${Math.round(ch.distance)} m` : 'proximité'}${nom}`, `Un réseau de chaleur passe près du terrain${ch.isClasse ? ' ; il est classé, et le raccordement peut devenir obligatoire si la collectivité étend son périmètre' : ''}. Se raccorder peut être une option de chauffage${ch.rateENRR ? ` (${Math.round(ch.rateENRR)} % d'énergies renouvelables)` : ''}.`, ch.source, "Demander au gestionnaire si le terrain est raccordable et à quel coût.");
+    else if (ch.futurNetwork) add('Réseaux', 'mineur', 'Réseau de chaleur en projet à proximité', "Un réseau de chaleur est en projet près du terrain : un raccordement pourrait être demandé ou imposé à terme.", ch.source, 'Se renseigner auprès de la collectivité sur le calendrier et le périmètre.');
+    else add('Réseaux', 'info', 'Pas de réseau de chaleur à proximité', "Aucun réseau de chaleur existant ou en projet n'est recensé près du terrain : pas d'obligation de raccordement.", ch.source, '');
   }
   // Zones humides signalées par le PLU (prescription ou information)
   const zh = [...gpu.prescriptions, ...(gpu.infos || [])].filter(p => /humide|mare\b|tourbi/i.test(`${p.properties.libelle} ${p.properties.txt || ''}`));
@@ -418,6 +439,19 @@ export function analyse(ctx) {
       sr < 20 ? "Vérifier les reculs dans l'onglet Règles (beaucoup de PLU autorisent l'implantation sur limite ou à l'alignement), ou envisager un regroupement avec la parcelle voisine." : "Vérifier sur le plan de zonage l'emprise exacte de la prescription qui couvre le terrain.");
   }
   if (best) add('Synthèse', 'info', `Jusqu'à environ ${fmt(best.sdp)} m² de surface de plancher`, `${best.nbBlocs} bâtiment(s), ${best.niveaux} niveaux (R+${best.niveaux - 1}), ${fmt(best.emprise)} m² d'emprise au sol, ${Math.round(best.gap)} m entre bâtiments.`, 'Moteur d\'implantation, règles retenues');
+  if (best && rules.combles) add('Synthèse', 'info', 'Un niveau de combles possible en plus', `La hauteur est donnée au faîtage (${fmt(rules.hauteurFaitage, 1)} m) : sous un toit en pente, un niveau de combles aménageables s'ajoute aux ${best.niveaux} niveaux comptés. Il n'est pas inclus dans la surface affichée.`, 'Règlement, hauteur', "Compter environ 60 % d'un étage en surface utile sous les combles.");
+  // Stationnement exigé par le règlement pour le volume calculé : nombre de places, sous-sol imposé, place qu'il prend sur le terrain
+  if (best && best.cle !== 'maisons' && (rules.stationnementPaliers?.length || rules.stationnement > 0)) {
+    const nbLog = Math.max(1, Math.round(best.sdp * 0.88 / 60));
+    const soc = socialExige(rules, nbLog, best.sdp);
+    const st = placesExigees(rules, best.sdp, nbLog, soc.nb || 0);
+    const surface = st.places - (st.sousSol || 0);
+    const libre = Math.max(0, parcelArea - best.emprise - parcelArea * (rules.pleineTerre || 0) / 100);
+    const manque = surface * 25 > libre;
+    if (st.places) add('Programme', st.sousSol || manque ? 'majeur' : 'mineur', `Stationnement : ${st.places} places exigées${st.sousSol ? `, dont ${st.sousSol} en sous-sol` : ''}`,
+      `Pour environ ${fmt(best.sdp)} m² de plancher (${nbLog} logements${soc.nb ? `, dont ${soc.nb} sociaux` : ''}) : ${st.detail}${rules.stationnementSousSol ? `, ${rules.stationnementSousSol.pct} % des places en sous-sol au-delà de ${rules.stationnementSousSol.seuil} m²` : ''}. ${surface > 0 ? `Les ${surface} places en surface prennent environ ${fmt(surface * 25)} m² avec la circulation, pour ${fmt(libre)} m² libres hors bâtiment et pleine terre${manque ? ' : elles ne tiennent pas' : ''}.` : ''}`,
+      rules.stationnementSource || 'Règlement', st.sousSol ? `Un sous-sol coûte environ 25 000 € par place${S_eau(ctx) ? ' et la présence d\'eau le complique' : ''} : comparer avec un programme plus petit, sous le seuil de ${fmt(rules.stationnementSousSol.seuil)} m².` : manque ? 'Réduire le programme ou prévoir du stationnement couvert dans le volume.' : '');
+  }
 
   return out.sort((a, b) => G[a.gravite] - G[b.gravite]);
 }
@@ -448,10 +482,12 @@ export function pprTypes(sup) {
   return out;
 }
 
+const S_eau = ctx => !!(ctx?.risques?.nappe || (ctx?.eau || []).some(e => e.dist <= 30));
+
 // ---------- Bilan promoteur (compte à rebours) ----------
 export const DEFAULT_BILAN = {
   prixNeufM2: null, coutTravauxM2: 1900, shabRatio: 0.88, tailleLogement: 60,
-  coutPlaceSousSol: 25000, partSousSol: 1, honorairesTech: 10, honorairesMOA: 5, commercialisation: 4, financier: 2,
+  coutPlaceSousSol: 25000, coutPlaceSurface: 3000, partSousSol: 1, honorairesTech: 10, honorairesMOA: 5, commercialisation: 4, financier: 2,
   valeurTA: 892, tauxTA: 5, marge: 8, fraisAcquisition: 7.5,
   prixSocialM2: 2300, // prix de vente HT d'un logement social à un bailleur (VEFA), €/m² habitable
   vrdCollectifPct: 4, // VRD, branchements et raccordements d'un immeuble, en % des travaux
@@ -476,14 +512,18 @@ export function bilan(sdp, rules, prixDVF, idf, p = {}) {
   const shab = sdp * (mais ? 0.9 : P.shabRatio);
   const nbLog = mais ? Math.max(1, p.nbLots || Math.round(shab / 100)) : Math.max(1, Math.round(shab / P.tailleLogement));
   // la part sociale ne s'applique qu'au-delà du seuil fixé par le règlement (nombre de logements ou surface de plancher)
-  const sousSeuil = (rules.logementSocialSeuil && nbLog < rules.logementSocialSeuil) || (rules.logementSocialSeuilM2 && sdp <= rules.logementSocialSeuilM2);
-  const partSoc = sousSeuil ? 0 : Math.min(100, Math.max(0, rules.logementSocial || 0)) / 100;
-  const shabSoc = shab * partSoc, shabLibre = shab - shabSoc;
+  // logements sociaux : tableau par taille de programme, ou taux au-delà d'un seuil (nombre de logements ou surface)
+  const soc = p.logementsSociaux != null ? { nb: p.logementsSociaux } : socialExige(rules, nbLog, sdp);
+  const nbSoc = Math.min(nbLog, soc.nb || 0);
+  const shabSoc = shab * nbSoc / nbLog, shabLibre = shab - shabSoc;
   const caTTC = shabLibre * prixNeuf + shabSoc * P.prixSocialM2 * 1.1, caHT = shabLibre * prixNeuf / 1.2 + shabSoc * P.prixSocialM2;
   // maisons : stationnement sur la parcelle (garage ou place extérieure), pas de sous-sol
-  const places = mais ? 0 : Math.ceil(nbLog * (rules.stationnement || 0));
+  const st = mais ? { places: 0, sousSol: 0 } : p.places != null ? { places: p.places, sousSol: p.placesSousSol ?? null } : placesExigees(rules, sdp, nbLog, nbSoc);
+  const places = st.places;
+  // places en sous-sol : celles que le règlement impose, sinon la part saisie (toutes par défaut)
+  const nbSousSol = p.partSousSol != null ? Math.ceil(places * p.partSousSol) : st.sousSol != null ? st.sousSol : Math.ceil(places * P.partSousSol);
   const bati = mais ? sdp * P.coutMaisonM2 : sdp * P.coutTravauxM2;
-  const parking = places * P.partSousSol * P.coutPlaceSousSol;
+  const parking = nbSousSol * P.coutPlaceSousSol + (places - nbSousSol) * P.coutPlaceSurface;
   const vrd = mais ? nbLog * P.vrdLot : (bati + parking) * P.vrdCollectifPct / 100;
   const travaux = bati + parking + vrd;
   const honoTech = travaux * P.honorairesTech / 100;
@@ -500,7 +540,7 @@ export function bilan(sdp, rules, prixDVF, idf, p = {}) {
   else if (p.parcelArea && prixTerrain / p.parcelArea > Math.max(3000, prixNeuf * 1.5)) alerte = 'improbable';
   else if (p.reglesParDefaut) alerte = 'regles-defaut';
   return {
-    P, typo, prixNeuf, shab, shabSoc, nbLog, places, caTTC, caHT, bati, parking, vrd, travaux, honoTech, ta, moa, com, fin, marge, charge, prixTerrain, alerte, prixSource,
+    P, typo, prixNeuf, shab, shabSoc, nbLog, nbSoc, places, nbSousSol, detailPlaces: st.detail, caTTC, caHT, bati, parking, vrd, travaux, honoTech, ta, moa, com, fin, marge, charge, prixTerrain, alerte, prixSource,
     rayon: prixDVF?.rayon || null,
   };
 }
