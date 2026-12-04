@@ -469,11 +469,12 @@ function recompute() {
 // Démolir ou garder : on dit clairement pourquoi le neuf n'est possible qu'après démolition (ou pas)
 function constatExistant() {
   const ex = S.existant, a = S.aCote, r = S.rules;
-  const best = S.picks.reduce((m, x) => x.sdp > (m?.sdp || 0) ? x : m, null);
+  const best = (S.parti?.recoIdx >= 0 && S.picks[S.parti.recoIdx]) || S.picks.reduce((m, x) => x.sdp > (m?.sdp || 0) ? x : m, null);
+  const cb = r.combles ? ', plus un niveau de combles' : '';
   if (!ex || !a || !best || ex.sdp < 40) return;
   const ecart = r.prospectRatio >= 1 ? `une distance au moins égale à leur hauteur (environ ${fmt(a.gap, 1)} m ici)` : `au moins ${fmt(a.gap, 1)} m`;
   if (a.sdp < 60) S.constats.push({ domaine: 'Existant', gravite: 'majeur', titre: 'Garder le bâtiment existant et construire à côté : pas la place',
-    detail: `Le PLU impose entre deux bâtiments d'un même terrain ${ecart}, en plus des reculs aux limites. À côté du bâtiment existant (environ ${fmt(ex.sdp)} m² de plancher), il ne reste donc pas la place d'un bâtiment neuf. Un bâtiment neuf n'est possible qu'en démolissant : environ ${fmt(best.sdp)} m² de plancher. Sans démolir, on peut agrandir ou surélever l'existant, dans la limite de la hauteur et de l'emprise autorisées.`,
+    detail: `Le PLU impose entre deux bâtiments d'un même terrain ${ecart}, en plus des reculs aux limites. À côté du bâtiment existant (environ ${fmt(ex.sdp)} m² de plancher), il ne reste donc pas la place d'un bâtiment neuf. Un bâtiment neuf n'est possible qu'en démolissant : environ ${fmt(best.sdp)} m² de plancher${cb}. Sans démolir, on peut agrandir ou surélever l'existant, dans la limite de la hauteur et de l'emprise autorisées.`,
     source: 'Moteur d\'implantation, règles retenues + BD TOPO', parade: 'Comparer les deux voies : démolir pour reconstruire (permis de démolir, accord de l\'ABF en secteur protégé), ou garder et agrandir l\'existant.' });
   else S.constats.push({ domaine: 'Existant', gravite: 'info', titre: `Garder le bâtiment existant et construire à côté : environ ${fmt(a.sdp)} m² neufs`,
     detail: `En gardant le bâtiment existant (environ ${fmt(ex.sdp)} m²) et en respectant ${ecart} entre les deux, un bâtiment neuf d'environ ${fmt(a.sdp)} m² tient encore sur le terrain, contre environ ${fmt(best.sdp)} m² si l'on démolit.`,
