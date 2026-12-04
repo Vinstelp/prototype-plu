@@ -349,12 +349,15 @@ export function regexRules(text, label = '') {
   }
   if ((m = /(?<![\d,.])(\d{1,2})\s?%[^.%]{0,90}?(?:maintenue?s? |traitée?s? |aménagée?s? )?en pleine terre/i.exec(t)) || (m = /(?:pleine terre|espaces? verts?)[^.]{0,120}?(\d{1,2})\s?%/i.exec(t))) set('pleineTerre', num(m[1]), m);
   // Distance entre bâtiments sur un même terrain
-  const dz = /distance[^.]{0,120}?(?:deux constructions|constructions non contiguës|entre (?:deux )?(?:bâtiments|constructions))[^]{0,400}/i.exec(t);
+  const dz = /distance[^.]{0,120}?(?:deux constructions|constructions non contiguës|entre (?:deux )?(?:bâtiments|constructions))[^]{0,400}/i.exec(t)
+    || /(?:bâtiments|constructions) non contigu(?:s|ës)[^.]{0,120}?distances?[^]{0,400}/i.exec(t);
   if (dz) {
     const zone = dz[0];
     const ms = sect && sect.exec(zone);
     const mg = /(?<![\d,.])(\d{1,2}(?:[.,]\d+)?)\s?(?:m\b|mètres?)/i.exec(zone);
     if (ms) { r.entreBatimentsMin = num(ms[1]); r.prospectRatio = 0; r.entreBatimentsSource = cite({ index: dz.index, 0: zone }, ` Secteur ${label} : ${ms[1]} m.`); }
+    // « la hauteur de la construction quand la façade comporte des ouvertures » : L ≥ H, la règle la plus courante pour des logements
+    else if (/(?:au moins égale?s? à|distance égale à|doivent respecter[^.]{0,120}?)\s?:?\s?-?\s?la hauteur (?:de la construction|du bâtiment)[^.;]{0,80}?(?:ouvertures|baies|vues)/i.test(zone)) { r.prospectRatio = 1; if (mg) r.entreBatimentsMin = num(mg[1]); r.entreBatimentsSource = cite({ index: dz.index, 0: zone }, ' Façades avec fenêtres : distance au moins égale à la hauteur.'); }
     else if (/H\s?f?\s?\/\s?2|moitié de la hauteur/i.test(zone)) { r.prospectRatio = 0.5; if (mg) r.entreBatimentsMin = num(mg[1]); r.entreBatimentsSource = cite({ index: dz.index, 0: zone }); }
     else if (mg) { r.entreBatimentsMin = num(mg[1]); r.prospectRatio = 0; r.entreBatimentsSource = cite({ index: dz.index, 0: zone }); }
   } else if (/H\s?\/\s?2|moitié de la hauteur/i.test(t)) { r.prospectRatio = 0.5; r.entreBatimentsSource = 'Règle de prospect L ≥ H/2 trouvée dans le texte'; }
