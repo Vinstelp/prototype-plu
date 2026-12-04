@@ -157,7 +157,7 @@ export function plancheHTML(S) {
     const m = S.picks.find(x => x.cle === 'maisons'), b0 = m?.blocs?.[0];
     sc.push({ t: `Permis accordé : ${fmt(pa.surfHab)} m²`, sous: `${pa.logements > 1 ? `${pa.logements} logements` : 'Maison individuelle'}, ${pa.type} du ${pa.date}${pa.surfaceTerrain ? ` sur ${fmt(pa.surfaceTerrain)} m² de terrain` : ''}`, svg: axo(S, b0 ? m.etages.filter((e, i) => e.base === 3 * i) : [], 210, 120, { small: true }) });
   }
-  const ordre = [ri, S.picks.findIndex(x => x.cle === 'maisons'), ...S.picks.map((_, i) => i)].filter((i, k, a) => i >= 0 && a.indexOf(i) === k);
+  const ordre = [ri, S.picks.findIndex(x => x.cle === 'maisons'), ...S.picks.map((_, i) => i)].filter((i, k, a) => i >= 0 && S.picks[i] && a.indexOf(i) === k);
   for (const j of ordre) { if (sc.length >= 3) break; const s = S.picks[j];
     sc.push({ t: `${s.cle === 'maisons' ? 'Individuel groupé' : s.cle === 'surface' ? 'Volume compact' : s.label}${j === ri ? ' (retenu)' : ''}`, sous: `${s.cle === 'maisons' ? `${s.nbBlocs} maisons, ` : ''}${fmt(s.sdp)} m² de plancher, ${s.niveaux} niv.${s.cle === 'maisons' ? '' : `, ${s.nbBlocs} bât.`}`, svg: axo(S, s.etages, 210, 120, { small: true }) }); }
   sc.forEach((x, i) => { x.t = `${'ABC'[i]} · ${x.t}`; });

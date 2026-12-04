@@ -346,6 +346,7 @@ export function regexRules(text, label = '') {
   if (uneLimite || egaleH) {
     r.reculLimitesSource = `${r.reculLimitesSource}${uneLimite ? ' Construction obligatoire sur au moins une limite latérale.' : ''}${egaleH ? ` En retrait, la distance égale la hauteur du bâtiment (façade avec fenêtres), ${fmtN(r.reculLimites)} m au minimum : le recul réel augmente avec la hauteur.` : ''}`;
     if (egaleH) r.reculLimitesEgaleH = true;
+    if (uneLimite) r.limitesLaterales0 = true; // on peut s'adosser aux limites latérales : le recul ne vaut qu'au fond
   }
   if ((m = /(?<![\d,.])(\d{1,2})\s?%[^.%]{0,90}?(?:maintenue?s? |traitée?s? |aménagée?s? )?en pleine terre/i.exec(t)) || (m = /(?:pleine terre|espaces? verts?)[^.]{0,120}?(\d{1,2})\s?%/i.exec(t))) set('pleineTerre', num(m[1]), m);
   // Distance entre bâtiments sur un même terrain

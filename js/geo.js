@@ -78,7 +78,7 @@ export function bandePoly(parcel, edges, d) {
 export function footprintZone(parcel, edges, rules, exclusions = []) {
   if (rules.bandePoly && !rules._dansBande) {
     // Dans la bande : ordre continu (sur les limites latérales) ; au-delà : reculs normaux
-    const dedans = footprintZone(parcel, edges, { ...rules, reculLimites: rules.reculLimitesBande ?? 0, _dansBande: true }, exclusions);
+    const dedans = footprintZone(parcel, edges, { ...rules, reculLimites: rules.reculLimitesBande ?? 0, reculLimitesEgaleH: false, _dansBande: true }, exclusions);
     const dehors = footprintZone(parcel, edges, { ...rules, _dansBande: true }, exclusions);
     let a = null, b = null;
     try { a = dedans ? turf.intersect(turf.featureCollection([dedans, rules.bandePoly])) : null; } catch {}
@@ -88,8 +88,12 @@ export function footprintZone(parcel, edges, rules, exclusions = []) {
   }
   let zone = turf.feature(parcel.geometry);
   const cuts = [];
+  // Construction admise sur les limites latérales (« sur au moins une limite », mitoyenneté) : le recul ne vaut que pour le fond de parcelle
+  const lat = rules.limitesLaterales0 ? lateraux(edges) : null;
   for (const e of edges) {
-    const d = e.type === 'voie' ? rules.reculVoie : rules.reculLimites;
+    // « égale à la hauteur » : le recul en retrait suit la hauteur du bâtiment, avec le minimum lu
+    const rl = rules.reculLimitesEgaleH ? Math.max(rules.reculLimites || 0, (rules.hauteurFaitage || rules.hauteur || 0) * (rules.reculLimitesRatio || 1)) : rules.reculLimites;
+    const d = e.type === 'voie' ? rules.reculVoie : lat?.has(e) ? 0 : rl;
     if (d > 0) cuts.push(turf.buffer(turf.lineString([e.A, e.B]), d, { units: 'meters', steps: 4 }));
   }
   for (const x of exclusions) if (x?.geometry) cuts.push(x);
@@ -97,6 +101,16 @@ export function footprintZone(parcel, edges, rules, exclusions = []) {
     try { const d = turf.difference(turf.featureCollection([zone, c])); if (!d) return null; zone = d; } catch {}
   }
   return zone;
+}
+
+// Limites latérales : côtés voisins à peu près perpendiculaires à la rue (plus de 45° d'écart avec le plus long côté sur rue)
+export function lateraux(edges) {
+  const v = (edges || []).filter(e => e.type === 'voie');
+  if (!v.length) return new Set();
+  const rue = v.reduce((m, e) => e.longueur > m.longueur ? e : m);
+  const az = e => { const dx = (e.B[0] - e.A[0]) * Math.cos(e.A[1] * Math.PI / 180), dy = e.B[1] - e.A[1]; return Math.atan2(dy, dx) * 180 / Math.PI; };
+  const a0 = az(rue);
+  return new Set(edges.filter(e => e.type === 'limite' && (() => { let d = Math.abs(az(e) - a0) % 180; if (d > 90) d = 180 - d; return d > 45; })()));
 }
 
 // ---------- Implantations : barres de profondeur fixe, testées à plusieurs orientations ----------
