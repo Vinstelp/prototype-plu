@@ -1,9 +1,9 @@
 // Parti d'aménagement : à partir des contraintes croisées (eau, pente, soleil, rue, voisins, patrimoine),
 // on déduit comment implanter et orienter les logements, et pourquoi. Version par règles (sans clé),
 // puis version Claude (avec clé) qui reprend le même format.
-import { localFrame, azText } from './geo.js?v=1796332950';
-import { askClaude } from './rules.js?v=1796332950';
-import { permisRecent, eauCatnat } from './planche.js?v=1796332950';
+import { localFrame, azText } from './geo.js?v=1796415267';
+import { askClaude } from './rules.js?v=1796415267';
+import { permisRecent, eauCatnat } from './planche.js?v=1796415267';
 
 const cote = az => azText(az).replace(/^l'|^le /, '');
 const fmt = (n, d = 0) => Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d });
@@ -126,7 +126,8 @@ export function partiLocal(S) {
   else if (r.reculLimites > 0) add('Voisins', `Garder ${fmt(r.reculLimites, 1)} m vers les voisins et tourner les pièces de vie vers ${L.rue ? 'la rue ou' : ''} le jardin.`, 'Parce que les vues directes sur les limites provoquent des recours de voisinage.', r.reculLimitesSource || 'Règlement');
   if (ac1 || (pat && pat.dist <= 60)) add('Patrimoine', 'Volumes simples, toiture et hauteur de corniche calées sur les maisons voisines, matériaux de la rue.', `Parce que ${ac1 ? "l'ABF donnera un avis conforme" : `${pat.nom || 'l\'élément remarquable'} est visible depuis la rue`} : un projet qui s'inscrit dans la rue passe plus facilement.`, ac1 ? 'Servitude AC1' : 'PLU, L151-19');
   if (S.cimetieres?.[0] && r.reculCimetiere) add('Cimetière', `Mettre jardins et stationnement côté cimetière, dans la bande de ${fmt(r.reculCimetiere)} m.`, 'Parce que cette bande est inconstructible et qu\'elle éloigne naturellement les fenêtres.', r.reculCimetiereSource || 'Règlement');
-  if (ex?.sdp >= 40 && reco) add('Existant', ex.sdp > reco.sdp ? 'Conserver le bâtiment, le réhabiliter, et étudier une surélévation ou une extension.' : `Démolir et reconstruire : environ ${fmt(reco.sdp - ex.sdp)} m² de plus.`, ex.sdp > reco.sdp ? `Parce que l'existant (${fmt(ex.sdp)} m²) dépasse ce que les règles actuelles permettent de reconstruire (${fmt(reco.sdp)} m²).` : 'Parce que la surface gagnée justifie le coût de démolition, sous réserve des locataires en place.', 'BD TOPO et calcul');
+  if (ex?.sdp >= 40 && reco && S.aCote && S.aCote.sdp < 60 && ex.sdp <= reco.sdp) add('Existant', `Choisir : démolir pour construire environ ${fmt(reco.sdp)} m² neufs, ou garder le bâtiment existant (${fmt(ex.sdp)} m²) et l'agrandir.`, `Parce qu'on ne peut pas faire les deux : le PLU impose environ ${fmt(S.aCote.gap, 1)} m entre deux bâtiments, et il ne reste pas cette place à côté de l'existant.`, 'Règlement et calcul');
+  else if (ex?.sdp >= 40 && reco) add('Existant', ex.sdp > reco.sdp ? 'Conserver le bâtiment, le réhabiliter, et étudier une surélévation ou une extension.' : `Démolir et reconstruire : environ ${fmt(reco.sdp - ex.sdp)} m² de plus.`, ex.sdp > reco.sdp ? `Parce que l'existant (${fmt(ex.sdp)} m²) dépasse ce que les règles actuelles permettent de reconstruire (${fmt(reco.sdp)} m²).` : 'Parce que la surface gagnée justifie le coût de démolition, sous réserve des locataires en place.', 'BD TOPO et calcul');
   const b = S.bilan;
   if (b && reco) add('Programme', `Environ ${b.nbLog} logements de ${fmt(b.P.tailleLogement)} m² en moyenne, ${b.places} places de stationnement${ter?.pente >= 5 || S.risques?.rga?.codeExposition === '3' ? ' en surface ou semi-enterrées' : ''}${r.logementSocial ? `, dont ${r.logementSocial} % de logements sociaux` : ''}.`, `Parce que ${fmt(reco.sdp)} m² de plancher donnent environ ${fmt(b.shab)} m² habitables.`, 'Calcul et règlement');
   if (S.risques?.rga?.codeExposition === '3') eviter.push({ erreur: 'Des fondations superficielles classiques', pourquoi: 'Les argiles sont fortement exposées au retrait-gonflement : étude G1 puis fondations adaptées.' });

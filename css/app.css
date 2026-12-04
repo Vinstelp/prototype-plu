@@ -157,27 +157,13 @@ dialog input{width:100%;margin:6px 0 14px}
 .modal-box h3{margin:0 0 6px;font:300 24px/1.2 var(--serif)}
 .modal-box p{margin:0 0 12px;font-size:14px;color:var(--muted)}
 .modal-box input{width:100%;font:16px var(--sans);padding:10px 12px;border:1px solid var(--field);border-radius:0;margin-bottom:10px}
-.modal-box .choix{display:flex;gap:8px}
+.modal-box .choix{display:flex;gap:8px;flex-wrap:wrap}
 .loader{display:flex;align-items:center;gap:16px;margin:6px 0 2px}
 .loader-t{font:300 30px/1.1 var(--serif);font-variant-numeric:tabular-nums}
 .loader-l{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted)}
 .spin{width:34px;height:34px;flex:none;border:3px solid var(--sep);border-top-color:var(--orange);border-radius:50%;animation:spin 1s linear infinite}
 .loader-l .spin{width:18px;height:18px;border-width:2px}
 @keyframes spin{to{transform:rotate(360deg)}}
-@media print{
-  body{display:block;overflow:visible;height:auto;background:#fff}
-  aside,main,dialog{display:none!important}
-  #report{display:block;font:10.5pt/1.5 var(--sans);color:#000;padding:0}
-  #report h1{font:300 24pt/1.1 var(--serif);letter-spacing:-.5pt;margin:0 0 4pt}
-  #report h2{font:600 12pt var(--sans);margin:14pt 0 4pt;border-bottom:1.5pt solid #e96923;padding-bottom:2pt}
-  #report .meta{font:9pt var(--sans);color:#514c46}
-  #report table{width:100%;border-collapse:collapse;font:9.5pt var(--sans)}
-  #report td,#report th{border-bottom:1px solid #d3cfc7;padding:3pt 4pt;text-align:left;vertical-align:top}
-  #report .src{font:8.5pt var(--sans);color:#514c46}
-  #report img{max-width:100%;border:1px solid #d3cfc7}
-  #report .pb{page-break-before:always}
-}
-
 /* Téléphone */
 @media(max-width:860px){
   html,body{height:auto}
@@ -194,6 +180,12 @@ dialog input{width:100%;margin:6px 0 14px}
   nav.tabs{order:3;position:sticky;top:0;z-index:20;padding:0 16px;column-gap:16px}
   .resize{display:none}
   nav.tabs button{padding:13px 0 12px;font-size:14px}
+  nav.tabs{flex-wrap:nowrap}
+  /* Choix après un clic sur la carte : en bas de l'écran, sinon il reste caché en haut de page */
+  .status:has(.choix){position:fixed;left:0;right:0;bottom:0;z-index:60;margin:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:var(--ink-deep);color:#fff;box-shadow:0 -8px 24px rgba(0,0,0,.25);font-size:14px}
+  .status .choix{flex-wrap:nowrap;gap:6px;margin:8px 0}
+  .status .choix button{flex:1 1 auto;padding:0 8px;font-size:13px;min-height:40px}
+  .status:has(.choix) span{display:block;font-size:11px!important;line-height:1.4;opacity:.85}
   #out{order:4;overflow:visible;padding:14px 12px 40px;background:var(--page)}
   .card{padding:14px 14px}
   .card h2{margin:-14px -14px 12px;padding:11px 14px}
@@ -214,3 +206,19 @@ dialog input{width:100%;margin:6px 0 14px}
 table.bl-cmp th{font-size:12px;text-align:right;padding:4px 0 4px 10px;font-weight:600}
 table.bl-cmp td:not(:first-child){text-align:right;white-space:nowrap;padding-left:10px}
 table.bl-cmp tr.tot td{border-top:1.5px solid currentColor}
+
+/* Impression : en dernier, pour primer aussi sur les règles du téléphone */
+@media print{
+  body{display:block;overflow:visible;height:auto;background:#fff}
+  aside,main,dialog,.modal{display:none!important}
+  #report{display:block;font:10.5pt/1.5 var(--sans);color:#000;padding:0}
+  #report h1{font:300 24pt/1.1 var(--serif);letter-spacing:-.5pt;margin:0 0 4pt}
+  #report h2{font:600 12pt var(--sans);margin:14pt 0 4pt;border-bottom:1.5pt solid #e96923;padding-bottom:2pt}
+  #report .meta{font:9pt var(--sans);color:#514c46}
+  #report table{width:100%;border-collapse:collapse;font:9.5pt var(--sans)}
+  #report td,#report th{border-bottom:1px solid #d3cfc7;padding:3pt 4pt;text-align:left;vertical-align:top}
+  #report .src{font:8.5pt var(--sans);color:#514c46}
+  #report img{max-width:100%;border:1px solid #d3cfc7}
+  #report .pb{page-break-before:always}
+}
+

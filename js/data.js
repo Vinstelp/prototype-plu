@@ -96,6 +96,8 @@ export function fusion(parcels) {
 export function refTexte(p, court = false) {
   const sec = String(p.section).replace(/^0+/, '');
   const nums = (p.numeros || [p.numero]).map(n => parseInt(n, 10));
+  // parcelles de plusieurs sections : « AS 321, AT 12 »
+  if (p.sections && new Set(p.sections).size > 1) { const l = p.sections.map((x, i) => `${String(x).replace(/^0+/, '')} ${nums[i]}`).join(', '); return court ? l : `parcelles ${l}`; }
   if (/^\d+$/.test(sec)) return court ? `${sec}-${nums.join(', ')}` : `section ${sec}, parcelle${nums.length > 1 ? 's' : ''} ${nums.join(', ')}`; // Alsace-Moselle : sections numérotées
   return court ? `${sec} ${nums.join(', ')}` : `section ${sec} n° ${nums.join(', ')}`;
 }

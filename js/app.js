@@ -1,19 +1,20 @@
-import * as D from './data.js?v=1796332950';
-import * as Geo from './geo.js?v=1796332950';
-import * as R from './rules.js?v=1796332950';
-import * as A from './analysis.js?v=1796332950';
-import * as RL from './relecture.js?v=1796332950';
-import { reportHTML, tableauBilans } from './report.js?v=1796332950';
-import * as PA from './parti.js?v=1796332950';
-import * as OB from './obligations.js?v=1796332950';
-import * as PC from './pieces.js?v=1796332950';
-import { plancheHTML, plancheCSS } from './planche.js?v=1796332950';
-import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796332950';
+import * as D from './data.js?v=1796415267';
+import * as Geo from './geo.js?v=1796415267';
+import * as R from './rules.js?v=1796415267';
+import * as A from './analysis.js?v=1796415267';
+import * as RL from './relecture.js?v=1796415267';
+import { reportHTML, tableauBilans } from './report.js?v=1796415267';
+import * as PA from './parti.js?v=1796415267';
+import * as OB from './obligations.js?v=1796415267';
+import * as PC from './pieces.js?v=1796415267';
+import { plancheHTML, plancheCSS } from './planche.js?v=1796415267';
+import { rechercheWeb, trous as trouverTrous, comblerTrous, reglesDuWeb, laissezPasser } from './web.js?v=1796415267';
 
 const $ = s => document.querySelector(s);
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fmt = (n, d = 0) => n == null || isNaN(n) ? '—' : Number(n).toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: d });
 const out = $('#out');
+const TEL = () => matchMedia('(max-width: 860px)').matches; // téléphone (mise en page sur une colonne)
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
 // Relais du site : les clés Exa et Claude y sont des secrets, le navigateur n'en voit aucune.
 // Claude n'est appelé que lorsque l'utilisateur lance la vérification par l'agent (S.ia).
@@ -123,32 +124,52 @@ const toggle = (btn, layers, cb) => btn.onclick = () => { const on = !btn.classL
 toggle($('#b3d'), ['bati3d'], on => map.easeTo({ pitch: on ? 60 : 0, bearing: on ? -25 : 0, duration: 800 }));
 toggle($('#bGab'), ['buildable', 'buildable-line', 'blocks']);
 toggle($('#bEau'), ['eau', 'flow', 'flow-head']);
-map.on('click', e => { if (busyClick) return; if (S?.ajout) return ajouterParcelle(e.lngLat.lng, e.lngLat.lat); confirmerClic(e.lngLat.lng, e.lngLat.lat); });
+map.on('click', e => { if (busyClick) return; if (S?.ajout) return ajouterParcelle(e.lngLat.lng, e.lngLat.lat); if (choix) return basculer(e.lngLat.lng, e.lngLat.lat); confirmerClic(e.lngLat.lng, e.lngLat.lat); });
 // Un clic sur la carte peut être involontaire : on montre la parcelle et on demande avant de lancer l'analyse (et la recherche web payante)
-const COUT_WEB = 'environ 0,05 à 0,08 $ de recherche web (Exa)';
+const COUT_WEB = 'environ 0,05 à 0,08 $ de recherche web';
 let clicMarque = null;
 async function confirmerClic(lon, lat) {
   const n = ++clicId;
   let p = null; try { p = await D.parcelAt(lon, lat); } catch {}
   if (n !== clicId) return;
   if (!p) { status('Aucune parcelle cadastrale ici (voirie ou domaine public ?).'); return; }
-  const mode = await demander(p, n);
-  if (mode) run(p, null, null, { agent: mode === 'agent' });
+  const r = await demander(p, n);
+  if (r) run(r.parcel, null, r.membres.length > 1 ? r.membres : null, { agent: r.mode === 'agent' });
 }
 let clicId = 0;
 let busyClick = false;
+// Sélection en cours avant l'analyse : chaque clic sur la carte ajoute ou retire une parcelle du terrain
+let choix = null;
 // Parcelle trouvée (recherche ou clic) : on la montre, puis on propose les deux analyses avec leur coût. Rien ne part avant.
-// Renvoie 'simple', 'agent' ou null (annulé, ou remplacé par une autre sélection).
-async function demander(p, n = ++clicId) {
+// Tant que le choix est affiché, un clic sur une autre parcelle l'ajoute au terrain (ou la retire).
+// Renvoie { mode: 'simple' | 'agent', parcel, membres } ou null (annulé, ou remplacé par une autre sélection).
+async function demander(p, n = ++clicId, membres = null) {
   await mapReady;
-  src('parcel').setData(p);
-  { const b = turf.bbox(p); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 140, maxZoom: 18.5, duration: 900 }); }
-  status(`Parcelle <b>${esc(D.refTexte(p.properties))}</b> · ${esc(p.properties.nom_com)}.<div class="choix"><button id="goOk">Analyser</button><button id="goAgent">Analyse approfondie</button><button class="ghost" id="goNon">Annuler</button></div><span style="font-size:12px">Analyser : ${COUT_WEB}. Analyse approfondie, vérifiée par nos agents aux sources officielles : ${COUT_AGENT} de plus.</span>`);
   return new Promise(r => {
-    const go = m => () => { if (n === clicId) { clicId++; r(m); } else r(null); };
-    $('#goOk').onclick = go('simple'); $('#goAgent').onclick = async () => { if (codeAgent() || await demanderCode()) go('agent')(); };
-    $('#goNon').onclick = () => { clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Annulé : l\'analyse affichée est inchangée.' : 'Annulé.'); r(null); };
+    choix = { n, membres: membres?.length ? [...membres] : [p], r };
+    afficherChoix();
   });
+}
+function afficherChoix() {
+  const c = choix; if (!c) return;
+  const pf = D.fusion(c.membres), plusieurs = c.membres.length > 1;
+  src('parcel').setData(pf);
+  { const b = turf.bbox(pf); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: TEL() ? { top: 50, left: 30, right: 50, bottom: Math.min(230, map.getContainer().clientHeight * 0.55) } : 140, maxZoom: 18.5, duration: 700 }); }
+  status(`${plusieurs ? `${c.membres.length} parcelles` : 'Parcelle'} <b>${esc(D.refTexte(pf.properties))}</b> · ${esc(pf.properties.nom_com)}${plusieurs ? ` · ${fmt(turf.area(pf))} m² au total` : ''}.<div class="choix"><button id="goOk">Analyser</button><button id="goAgent">Analyse approfondie</button><button class="ghost" id="goNon">Annuler</button></div><span style="font-size:12px"><b>Plusieurs parcelles ?</b> ${TEL() ? 'Touchez' : 'Cliquez'} les parcelles voisines sur la carte pour les ajouter au terrain (ou les retirer). Analyser : ${COUT_WEB}. Analyse approfondie, vérifiée par nos agents aux sources officielles : ${COUT_AGENT} de plus.</span>`);
+  const fin = m => () => { if (choix !== c) return; choix = null; if (c.n === clicId) clicId++; c.r(m ? { mode: m, parcel: pf, membres: c.membres } : null); };
+  $('#goOk').onclick = fin('simple');
+  $('#goAgent').onclick = async () => { if (codeAgent() || await demanderCode()) fin('agent')(); };
+  $('#goNon').onclick = () => { if (choix !== c) return; choix = null; clicId++; src('parcel').setData(S?.parcel || EMPTY); status(S ? 'Annulé : l\'analyse affichée est inchangée.' : 'Annulé.'); c.r(null); };
+}
+async function basculer(lon, lat) {
+  const c = choix;
+  let p = null; try { p = await D.parcelAt(lon, lat); } catch {}
+  if (!p || choix !== c) return;
+  const k = c.membres.findIndex(x => x.properties.idu === p.properties.idu);
+  if (k >= 0) { if (c.membres.length > 1) c.membres.splice(k, 1); }
+  else if (p.properties.code_insee !== c.membres[0].properties.code_insee) { status(`<span class="err">Cette parcelle est dans une autre commune : un terrain ne peut regrouper que des parcelles d'une même commune.</span>`); setTimeout(() => choix === c && afficherChoix(), 2500); return; }
+  else c.membres.push(p);
+  afficherChoix();
 }
 
 // ---------------- Recherche ----------------
@@ -208,9 +229,8 @@ $('#f').addEventListener('submit', async e => {
       const ps = await Promise.all(ref.numeros.map(n => D.parcelByRef(ref.insee, ref.section, n)));
       const manque = ref.numeros.filter((n, i) => !ps[i]);
       if (manque.length) throw new Error(`Parcelle${manque.length > 1 ? 's' : ''} introuvable${manque.length > 1 ? 's' : ''} : section ${ref.section.replace(/^0+/, '')} n° ${manque.map(n => parseInt(n, 10)).join(', ')}`);
-      const pf = D.fusion(ps);
-      const mode = await demander(pf); if (!mode) return;
-      return run(pf, null, ps, { agent: mode === 'agent' });
+      const r = await demander(ps[0], undefined, ps); if (!r) return;
+      return run(r.parcel, null, r.membres.length > 1 ? r.membres : null, { agent: r.mode === 'agent' });
     }
     const fs = await D.geocode(v, 6); if (!fs.length) throw new Error('Adresse introuvable');
     const c = D.confianceAdresse(v, fs[0]);
@@ -221,7 +241,7 @@ $('#f').addEventListener('submit', async e => {
 });
 
 // ---------------- Onglets ----------------
-document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); render(); out.scrollTop = 0; });
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.t; document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); render(); out.scrollTop = 0; if (TEL()) { const t = $('#tabs'); if (t.getBoundingClientRect().top < 0 || t.getBoundingClientRect().top > 80) t.scrollIntoView({ block: 'start' }); b.scrollIntoView({ inline: 'nearest', block: 'nearest' }); } });
 
 function status(html, pct) {
   $('#status').innerHTML = html;
@@ -247,9 +267,9 @@ async function analyseAt(lon, lat, label, conf) {
   try {
     const p = await D.parcelAt(lon, lat, label ? 40 : 0); if (!p) throw new Error('Aucune parcelle cadastrale ici (voirie ou domaine public ?)');
     const approx = !turf.booleanPointInPolygon([lon, lat], p);
-    const mode = await demander(p); if (!mode) return;
-    const pr = run(p, label, null, { agent: mode === 'agent' });
-    if (approx) S.approx = true;
+    const c = await demander(p); if (!c) return;
+    const pr = run(c.parcel, label, c.membres.length > 1 ? c.membres : null, { agent: c.mode === 'agent' });
+    if (approx && c.membres.length === 1) S.approx = true;
     if (conf?.raisons?.length) S.adresseDoute = conf.raisons;
     await pr;
   }
@@ -414,10 +434,22 @@ function recompute() {
     try { S.parti = PA.partiLocal(S); } catch (e) { S.parti = null; console.warn(e); }
     if (S.parti?.reco && S.parti.recoIdx < 0) { S.picks.push({ ...S.parti.reco, label: 'Parti recommandé', cle: 'parti' }); S.parti.recoIdx = S.picks.length - 1; }
   };
+  // Garder le bâti existant et construire à côté : la distance entre bâtiments s'applique aussi à lui
+  S.aCote = null;
+  if (S.buildable && S.existant?.batiments?.length && S.existant.sdp >= 40) {
+    try {
+      const gap = Math.max(r.entreBatimentsMin || 0, r.prospectRatio ? r.hauteur * r.prospectRatio : 0, 4);
+      let z = S.buildable;
+      for (const b of S.existant.batiments.filter(b => b.part > 0.5)) { if (!z) break; z = turf.difference(turf.featureCollection([z, turf.buffer(b.f, gap, { units: 'meters', steps: 4 })])); }
+      const sc = z ? Geo.scenarios(S.parcel, z, rg, S.ter, S.voies) : [];
+      S.aCote = { gap, sdp: sc.reduce((m, x) => Math.max(m, x.sdp || 0), 0) };
+    } catch (e) { console.warn(e); }
+  }
   parti();
   if (!S.selManuel) { const i = S.partiIA?.recoIdx ?? S.parti?.recoIdx; if (i >= 0 && i < S.picks.length) S.selIdx = i; }
   if (S.selIdx >= S.picks.length) S.selIdx = 0;
   S.constats = A.analyse({ dep: S.parcel.properties.code_dep, zone: S.zone, gpu: S.gpu, rules: r, risques: S.risques, eau: S.eau, surEau: S.surEau, ter: S.ter, scen: S.picks, parcelArea: S.parcelArea, perimetre: S.perimetre, existant: S.existant, permis: S.permis, ruiss: S.ruiss, etudes: S.etudes, cimetieres: S.cimetieres, patrimoine: S.patrimoine, voies: S.voies, surfReculs: S.surfReculs, surfConstructible: S.buildable ? turf.area(S.buildable) : 0, trous: S.trous, papag: S.gpu.prescriptions.filter(p => isPAPAG(p) || (/inconstructib/i.test(p.properties.libelle || '') && doublonPAPAG(p))), texteReglement: S.zp?.texte, edges: S.edges, densite: S.densite, nature: S.nature, oap: S.oap, sru: S.sru, social: S.social, typologie: S.typologie, assain: S.assain, chaleur: S.chaleur, archeo: S.archeo, padd: S.padd, dg: S.dg, scot: S.scot, rpg: S.rpg, pluDate: datePLU(), nums: (S.parcel.properties.numeros || [S.parcel.properties.numero]).map(n => parseInt(n, 10)) });
+  constatExistant();
   corrigerConstats();
   S.bloque = ['A', 'N', 'AUs'].includes(S.zone?.properties?.typezone);
   const parDefaut = ['hauteur', 'ces', 'reculVoie', 'reculLimites'].filter(k => /défaut|valeur type/i.test(r[k + 'Source'] || '')).length >= 2;
@@ -432,6 +464,21 @@ function recompute() {
   try { S.controles = RL.controles(S); } catch (e) { S.controles = [{ gravite: 'faible', point: 'Contrôles interrompus', pourquoi: e.message, source: 'Relecteur' }]; }
   drawScenario();
   render();
+}
+
+// Démolir ou garder : on dit clairement pourquoi le neuf n'est possible qu'après démolition (ou pas)
+function constatExistant() {
+  const ex = S.existant, a = S.aCote, r = S.rules;
+  const best = (S.parti?.recoIdx >= 0 && S.picks[S.parti.recoIdx]) || S.picks.reduce((m, x) => x.sdp > (m?.sdp || 0) ? x : m, null);
+  const cb = r.combles ? ', plus un niveau de combles' : '';
+  if (!ex || !a || !best || ex.sdp < 40) return;
+  const ecart = r.prospectRatio >= 1 ? `une distance au moins égale à leur hauteur (environ ${fmt(a.gap, 1)} m ici)` : `au moins ${fmt(a.gap, 1)} m`;
+  if (a.sdp < 60) S.constats.push({ domaine: 'Existant', gravite: 'majeur', titre: 'Garder le bâtiment existant et construire à côté : pas la place',
+    detail: `Le PLU impose entre deux bâtiments d'un même terrain ${ecart}, en plus des reculs aux limites. À côté du bâtiment existant (environ ${fmt(ex.sdp)} m² de plancher), il ne reste donc pas la place d'un bâtiment neuf. Un bâtiment neuf n'est possible qu'en démolissant : environ ${fmt(best.sdp)} m² de plancher${cb}. Sans démolir, on peut agrandir ou surélever l'existant, dans la limite de la hauteur et de l'emprise autorisées.`,
+    source: 'Moteur d\'implantation, règles retenues + BD TOPO', parade: 'Comparer les deux voies : démolir pour reconstruire (permis de démolir, accord de l\'ABF en secteur protégé), ou garder et agrandir l\'existant.' });
+  else S.constats.push({ domaine: 'Existant', gravite: 'info', titre: `Garder le bâtiment existant et construire à côté : environ ${fmt(a.sdp)} m² neufs`,
+    detail: `En gardant le bâtiment existant (environ ${fmt(ex.sdp)} m²) et en respectant ${ecart} entre les deux, un bâtiment neuf d'environ ${fmt(a.sdp)} m² tient encore sur le terrain, contre environ ${fmt(best.sdp)} m² si l'on démolit.`,
+    source: 'Moteur d\'implantation, règles retenues + BD TOPO', parade: 'Chiffrer les deux voies dans le bilan.' });
 }
 
 // ---------------- Corrections de l'agent IA, appliquées à chaque onglet ----------------
@@ -456,8 +503,30 @@ function appliquerAgent() {
     // règle par paliers lue dans le texte : on la garde, la valeur par logement n'en est qu'un équivalent
     if (k === 'stationnement' && S.rules.stationnementPaliers?.length && !o.paliers_lus) { S.rules.stationnement = avant; }
     if (k === 'logementSocial' && S.rules.logementSocialPaliers?.length && !o.paliers_lus) { S.rules.logementSocial = avant; }
+    // Recul aux limites : « sur au moins une limite latérale », « égal à H avec un minimum de 4 m » ne veut pas dire 12 m de tous les côtés
+    if (k === 'reculLimites' && v != null) {
+      if (o.sur_limites_laterales) S.rules.limitesLaterales0 = true;
+      if (o.egale_hauteur || typeof o.ratio_hauteur === 'number') { S.rules.reculLimitesEgaleH = true; if (typeof o.ratio_hauteur === 'number' && o.ratio_hauteur > 0) S.rules.reculLimitesRatio = o.ratio_hauteur; }
+      const t = `${o.source || ''} ${o.detail || ''}`;
+      if (/(?:sur|en|contre)\s+(?:au moins\s+)?(?:une|l.une|les?|la|deux)\s+(?:des\s+)?(?:deux\s+)?limites?\s+(?:séparatives?\s+)?latérales?|mitoyennet|limite à limite|ordre continu/i.test(t)) S.rules.limitesLaterales0 = true;
+      if (/égale?s?\s+(?:à\s+)?(?:la\s+)?(?:hauteur|H\b)|=\s*H\b|\bH\s+avec/i.test(t)) {
+        const mn = /(\d+(?:[.,]\d+)?)\s*m(?:ètres?)?\s*(?:au\s+)?minimum|minimum\s+(?:de\s+)?(\d+(?:[.,]\d+)?)\s*m/i.exec(t);
+        S.rules.reculLimitesEgaleH = true;
+        if (mn) S.rules.reculLimites = parseFloat((mn[1] || mn[2]).replace(',', '.'));
+      }
+    }
     S.rules[sk] = `Vérifié par nos agents${v == null ? ' : non réglementé' : ''} · ${o.source || 'source non citée'}`;
     S.reglesAgent.push({ cle: k, nom: REGLES_AGENT[k], avant, apres: v, source: o.source || '' });
+  }
+  // Distance entre deux bâtiments sur le même terrain (clé entreBatiments, ou ligne « distance entre bâtiments » des corrections)
+  const eb = c.regles?.entreBatiments;
+  const ebTxt = eb ? `${eb.regle || ''} ${eb.source || ''}` : (S.agent.resultat.corrections || []).filter(x => /distance entre (?:les )?(?:deux )?b[aâ]timents|entre (?:deux )?constructions/i.test(x?.donnee || '')).map(x => x.valeur_verifiee || '').join(' ');
+  if (eb || ebTxt) {
+    const ratio = typeof eb?.ratio_hauteur === 'number' ? eb.ratio_hauteur : eb?.egale_hauteur ? 1 : /\bH\s*\/\s*2|moitié/i.test(ebTxt) && !/\bH\b(?!\s*\/)/.test(ebTxt.replace(/H\s*\/\s*2/gi, '')) ? 0.5 : /\bH\b|hauteur/i.test(ebTxt) ? 1 : null;
+    const mn = typeof eb?.valeur === 'number' ? eb.valeur : (m => m ? parseFloat((m[1] || m[2]).replace(',', '.')) : null)(/(\d+(?:[.,]\d+)?)\s*m(?:ètres?)?\s*(?:au\s+)?minimum|minimum\s+(?:de\s+)?(\d+(?:[.,]\d+)?)\s*m/i.exec(ebTxt));
+    if (ratio != null) S.rules.prospectRatio = ratio;
+    if (mn != null) S.rules.entreBatimentsMin = mn;
+    if (ratio != null || mn != null) S.rules.entreBatimentsSource = `Vérifié par nos agents · ${(eb?.source || ebTxt).slice(0, 200)}`;
   }
   const pv = c.prix_vente_m2;
   if (pv && typeof pv.valeur === 'number' && pv.valeur > 300 && !S.bilanP.prixNeufM2) { S.bilanP.prixNeufM2 = pv.valeur; S.bilanP.prixNeufSource = `vérifié par nos agents : ${pv.source || 'source non citée'}`; }
@@ -471,9 +540,12 @@ function corrigerConstats() {
   S.constatsRetires = [];
   if (faux.length) S.constats = S.constats.filter(x => { const t = normT(x.titre); const ko = faux.some(f => t === f || t.includes(f) || f.includes(t)); if (ko) S.constatsRetires.push(x); return !ko; });
   const G = ['bloquant', 'majeur', 'mineur', 'info'];
+  // Un point « bloquant » ne bloque pas si les agents retiennent eux-mêmes un programme constructible : il le limite
+  const prog = S.agent?.resultat?.capacite?.programme || '', constructible = /\d/.test(prog) && !/aucun|impossible|inconstructible/i.test(prog);
   for (const a of c.constats_ajoutes || []) {
     if (!a?.titre) continue;
-    S.constats.push({ domaine: a.domaine || 'Vérification', gravite: G.includes(a.gravite) ? a.gravite : 'mineur', titre: a.titre, detail: a.detail || '', source: `Vérification · ${a.source || 'source non citée'}`, agent: true });
+    const g = G.includes(a.gravite) ? a.gravite : 'mineur';
+    S.constats.push({ domaine: a.domaine || 'Vérification', gravite: g === 'bloquant' && constructible ? 'majeur' : g, titre: a.titre, detail: a.detail || '', source: `Vérification · ${a.source || 'source non citée'}`, agent: true });
   }
   S.constats.sort((x, y) => G.indexOf(x.gravite) - G.indexOf(y.gravite));
 }
@@ -488,7 +560,7 @@ function bilanAgent(r, parDefaut) {
     places: n(pg.places_stationnement), placesSousSol: n(pg.places_sous_sol), logementsSociaux: n(pg.logements_sociaux) }); return b && { ...b, programme: pg, sdpAgent: sdp }; }
   catch (e) { console.warn(e); return null; }
 }
-const bandeauAgent = html => S.avecAgent && S.agent && !S.agent.resultat ? `<div class="card"><p class="err" style="margin:0">La vérification n'a pas pu aboutir${S.agent.erreur ? ` (${esc(S.agent.erreur)})` : S.agent.statut ? ` (${esc(S.agent.statut)})` : ''} : ce qui suit n'a pas été vérifié et ne doit pas être transmis tel quel.</p></div>` : S.agent?.resultat ? `<div class="card" style="border-left:4px solid var(--ok,#2e7d32)"><h2 style="margin-bottom:4px">Vérifié par l'agent IA <span class="tag">confiance ${esc(S.agent.resultat.confiance || '?')}</span></h2>${html}</div>` : '';
+const bandeauAgent = html => S.avecAgent && S.agent && !S.agent.resultat ? `<div class="card"><p class="err" style="margin:0">La vérification n'a pas pu aboutir${S.agent.erreur ? ` (${esc(S.agent.erreur)})` : S.agent.statut ? ` (${esc(S.agent.statut)})` : ''} : ce qui suit n'a pas été vérifié et ne doit pas être transmis tel quel.</p></div>` : S.agent?.resultat ? `<div class="card" style="border-left:4px solid var(--ok,#2e7d32)"><h2 style="margin-bottom:4px">Vérifié par nos agents <span class="tag">confiance ${esc(S.agent.resultat.confiance || '?')}</span></h2>${html}</div>` : '';
 
 async function readReglement(force) {
   const id = runId;
@@ -782,7 +854,7 @@ function render() {
   const p = S.parcel.properties;
   if (!S.gpu) { out.innerHTML = `<div class="card"><h2>Parcelle</h2><div class="big">${esc(D.refTexte(p, true))} · ${esc(p.nom_com)}</div><p class="load">Collecte des données en cours…</p></div>`; return; }
   // Analyse avec l'agent : rien n'est montré tant qu'il n'a pas tout vérifié (on ne livre pas un rapport non relu)
-  const attente = S.avecAgent && !(S.agent && (S.agent.resultat || S.agent.erreur || (S.agent.statut && !/en cours|préparation|démarrage/.test(S.agent.statut))));
+  const attente = S.avecAgent && !S.webDiffere && !(S.agent && (S.agent.resultat || S.agent.erreur || (S.agent.statut && !/en cours|préparation|démarrage/.test(S.agent.statut))));
   $('#tabs').hidden = attente;
   if (attente) { out.innerHTML = vAttenteAgent(); bind(); return; }
   out.innerHTML = ({ synthese: vSynthese, regles: vRegles, contraintes: vContraintes, implantation: vImplantation, bilan: vBilan, rapport: vRapport })[tab]();
@@ -852,7 +924,7 @@ function vRelecture() {
     ${ia ? `<p style="margin:0 0 6px;font-size:14px">${esc(ia.resume)}</p>` : ''}
     ${liste.map(d => `<div class="f ${GR[d.gravite] || 'mineur'}"><div class="t">${esc(d.point)}</div><div class="d">${esc(d.pourquoi)}</div>${d.a_faire ? `<div class="p">${esc(d.a_faire)}</div>` : ''}<div class="s">${esc(d.source)}</div></div>`).join('')}
     ${ann.length ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:14px">Mentions trouvées dans les annexes du PLU (${ann.reduce((n, a) => n + a.extraits.length, 0)})</summary>${ann.map(a => a.extraits.map(x => `<div class="f info"><div class="t">${esc(x.quoi)} · ${esc(annexeNom(a.doc))}, p. ${x.page}</div><div class="d">« ${esc(x.texte)} »</div><div class="s"><a href="${esc(a.url)}" target="_blank" rel="noopener">Ouvrir l'annexe</a></div></div>`).join('')).join('')}</details>` : ''}
-    <p class="hint">${S.relState === 'annexes' ? 'Lecture des annexes en cours…' : S.relState === 'ia' ? 'Relecture en cours…' : `${(S.annexes || []).filter(a => a.lu).length} annexe(s) lue(s) sur ${(S.annexes || []).length}.`}${S.relErr ? ` Relecteur Claude indisponible : ${esc(S.relErr)}` : ''}</p></div>`;
+    <p class="hint">${S.relState === 'annexes' ? 'Lecture des annexes en cours…' : S.relState === 'ia' ? 'Relecture en cours…' : `${(S.annexes || []).filter(a => a.lu).length} annexe(s) lue(s) sur ${(S.annexes || []).length}.`}${S.relErr ? ` Relecture indisponible pour le moment.` : ''}</p></div>`;
 }
 
 function vTrous() {
@@ -871,7 +943,7 @@ function vTrous() {
     if (t.cle === 'ta') return `<div class="d"><b>${o.taux_pct >= 0 ? `${fmt(o.taux_pct, 1)} %` : 'taux inconnu'}</b>${o.secteur_majore === 'oui' ? ' (secteur à taux majoré)' : ''} : ${esc(o.explication || '')}</div>${o.participations ? `<div class="d">Participations : ${esc(o.participations)}</div>` : ''}${o.plh ? `<div class="d">PLH : ${esc(o.plh)}</div>` : ''}${o.taux_pct >= 0.5 && o.taux_pct <= 20 ? '<div class="p">Repris dans le bilan (onglet Bilan, hypothèses), sauf si vous avez saisi un autre taux.</div>' : ''}`;
     return `<div class="d"><b>${esc(o.reponse || 'inconnu')}</b> : ${esc(o.explication || '')}</div>`;
   };
-  return `<div class="card"><h2>Trous comblés par recherche ciblée <span class="tag">Exa · sans IA</span></h2>
+  return `<div class="card"><h2>Trous comblés par recherche ciblée <span class="tag">recherche web</span></h2>
     <p class="hint" style="margin:0 0 6px">Ce que l'analyse n'a pas pu établir avec les sources officielles part en recherche web ciblée. À vérifier dans la source.</p>
     ${T.map(t => `<div class="f ${t.reponse?.zone_trouvee || ['oui', 'non', 'en partie'].includes(t.reponse?.reponse) ? 'info' : 'mineur'}"><div class="t">${esc(t.titre)} <span class="hint">(${esc(t.pourquoi)})</span></div>${corps(t)}${t.sources?.length ? `<div class="s">${t.sources.map(lien).join(' · ')}${t.cout ? ` · ${fmt(t.cout, 3)} $` : ''}</div>` : ''}</div>`).join('')}</div>`;
 }
@@ -1039,16 +1111,58 @@ function vRapport() {
   return `${bandeauAgent("")}<div class="card"><h2>Rapport de faisabilité</h2>
     <p style="margin:0 0 10px;font-size:14px">Le rapport complet : note de synthèse pour le client, planche dessinée, avis et parti d'aménagement, volumétrie et scénarios, règles et contraintes avec parades, bilan promoteur de chaque scénario, ${S.agent?.resultat ? 'vérification aux sources officielles, ' : ''}relecture et sources.</p>
     <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px;margin-top:8px">
-      <button id="btnPrint">Imprimer / PDF</button><button id="btnApercu" class="ghost">Aperçu</button>
+      <button id="btnPdf">Télécharger en PDF</button><button id="btnPrint" class="ghost">Imprimer</button><button id="btnHtml" class="ghost">Télécharger en page web</button><button id="btnApercu" class="ghost">Aperçu</button>
     </div>
     ${S.agent && !S.agent.resultat ? '<p class="hint" style="margin:8px 0 0">La vérification est encore en cours : elle s\'ajoutera au rapport à la fin.</p>' : ''}
     <div id="apercu"></div></div>`;
 }
 
+// Fenêtre du site (pas d'alerte du navigateur) : titre, texte, boutons [{ t, f, ghost }]
+function fenetre(titre, html, boutons = [{ t: 'Fermer' }]) {
+  const d = document.createElement('div'); d.className = 'modal';
+  d.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true"><h3>${esc(titre)}</h3><div class="modal-txt">${html}</div><div class="choix">${boutons.map((b, i) => `<button type="button" data-i="${i}" class="${b.ghost ? 'ghost' : ''}">${esc(b.t)}</button>`).join('')}</div></div>`;
+  document.body.appendChild(d);
+  d.querySelectorAll('[data-i]').forEach(x => x.onclick = () => { d.remove(); boutons[+x.dataset.i].f?.(); });
+  d.onclick = e => { if (e.target === d) d.remove(); };
+  d.querySelector('button')?.focus();
+}
+const nomRapport = () => { const p = S.parcel.properties; return `Rapport PLU - ${p.nom_com} ${D.refTexte(p)}`.replace(/[\\/:*?"<>|]+/g, ' ').trim(); };
+const optsRapport = () => ({ esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: '', emetteur: '' });
+// Prépare le rapport dans #report ; renvoie false (et le dit) s'il n'a pas pu être construit
+async function preparerRapport() {
+  let img = null; try { img = map.getCanvas().toDataURL('image/jpeg', 0.85); } catch {}
+  try { await plancheCSS(); $('#report').innerHTML = reportHTML(S, 'pro', img, optsRapport()); return true; }
+  catch (e) { console.error(e); fenetre('Rapport indisponible', '<p>Le rapport n\'a pas pu être préparé. Rechargez la page puis relancez l\'analyse ; si le problème revient, prévenez-nous.</p>'); return false; }
+}
+async function imprimer() {
+  if (!await preparerRapport()) return;
+  const t = document.title; document.title = nomRapport();
+  window.addEventListener('afterprint', () => { document.title = t; }, { once: true });
+  try { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); window.print(); }
+  catch (e) { document.title = t; fenetre('Impression impossible ici', '<p>Ce navigateur ne permet pas d\'imprimer depuis la page. Téléchargez le rapport en page web : il s\'ouvre et s\'imprime partout.</p>', [{ t: 'Télécharger en page web', f: telechargerHTML }, { t: 'Fermer', ghost: true }]); }
+}
+// Fichier autonome : le rapport et ses styles dans une seule page, qui s'ouvre et s'imprime partout
+async function telechargerHTML() {
+  if (!await preparerRapport()) return;
+  let css = '';
+  for (const u of ['css/app.css', 'css/planche.css']) { try { css += await (await fetch(new URL(u, location.href))).text() + '\n'; } catch {} }
+  css += 'body{display:block!important;overflow:visible!important;height:auto!important;background:#fff!important;padding:16px}#report{display:block!important;max-width:1100px;margin:0 auto}';
+  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(nomRapport())}</title><style>${css}</style></head><body><div id="report">${$('#report').innerHTML}</div></body></html>`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' })); a.download = nomRapport() + '.html';
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+function telechargerPDF() {
+  const tel = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  fenetre('Enregistrer le rapport en PDF', tel
+    ? '<p>La fenêtre d\'impression va s\'ouvrir. Sur iPhone : touchez le bouton <b>Partager</b>, puis <b>Enregistrer dans Fichiers</b>. Sur Android : choisissez <b>Enregistrer au format PDF</b> comme imprimante.</p>'
+    : '<p>La fenêtre d\'impression va s\'ouvrir. Choisissez <b>Enregistrer au format PDF</b> comme imprimante (ou destination), puis <b>Enregistrer</b>.</p>',
+    [{ t: 'Continuer', f: imprimer }, { t: 'Télécharger en page web', f: telechargerHTML, ghost: true }, { t: 'Annuler', ghost: true }]);
+}
+
 function bind() {
   out.querySelectorAll('[data-rule]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); if (!isNaN(v)) { S.rules[i.dataset.rule] = v; S.rules[i.dataset.rule + 'Source'] = 'Saisi à la main';
       // une valeur saisie remplace la règle par paliers lue dans le texte, et une hauteur saisie se compte telle quelle
-      if (i.dataset.rule === 'stationnement') delete S.rules.stationnementPaliers; if (i.dataset.rule === 'logementSocial') delete S.rules.logementSocialPaliers; if (i.dataset.rule === 'hauteur') S.rules.combles = false; S.synthAI = null; S.partiIA = null; S.selManuel = false; recompute(); } });
+      if (i.dataset.rule === 'stationnement') delete S.rules.stationnementPaliers; if (i.dataset.rule === 'logementSocial') delete S.rules.logementSocialPaliers; if (i.dataset.rule === 'hauteur') S.rules.combles = false; if (i.dataset.rule === 'reculLimites') delete S.rules.reculLimitesEgaleH; S.synthAI = null; S.partiIA = null; S.selManuel = false; recompute(); } });
   out.querySelectorAll('[data-bilan]').forEach(i => i.onchange = () => { const v = parseFloat(i.value); S.bilanP[i.dataset.bilan] = isNaN(v) ? undefined : v; if (i.dataset.bilan === 'prixNeufM2') delete S.bilanP.prixNeufSource; recompute(); });
   out.querySelectorAll('[data-scen]').forEach(b => b.onclick = () => { S.selIdx = +b.dataset.scen; S.selManuel = true; recompute(); });
   $('#btnRead')?.addEventListener('click', () => readReglement(false).then(() => {}));
@@ -1059,15 +1173,12 @@ function bind() {
     render();
   });
   $('#btnApercu')?.addEventListener('click', async () => {
-    await plancheCSS();
-    $('#apercu').className = 'pl-apercu';
-    $('#apercu').innerHTML = reportHTML(S, 'pro', null, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: '', emetteur: '' });
+    try { await plancheCSS(); $('#apercu').className = 'pl-apercu'; $('#apercu').innerHTML = reportHTML(S, 'pro', null, optsRapport()); }
+    catch (e) { console.error(e); fenetre('Aperçu indisponible', '<p>Le rapport n\'a pas pu être préparé. Rechargez la page puis relancez l\'analyse.</p>'); }
   });
-  $('#btnPrint')?.addEventListener('click', () => {
-    let img = null; try { img = map.getCanvas().toDataURL('image/jpeg', 0.85); } catch {}
-    $('#report').innerHTML = reportHTML(S, 'pro', img, { esc, fmt, rulesBadge, RULE_FIELDS, SRC_KEY, annexeNom, client: '', emetteur: '' });
-    plancheCSS().then(() => window.print());
-  });
+  $('#btnPrint')?.addEventListener('click', imprimer);
+  $('#btnPdf')?.addEventListener('click', telechargerPDF);
+  $('#btnHtml')?.addEventListener('click', telechargerHTML);
 }
 
 // ---------------- Largeur du panneau de gauche (glisser le bord droit) ----------------
