@@ -154,7 +154,7 @@ function afficherChoix() {
   const c = choix; if (!c) return;
   const pf = D.fusion(c.membres), plusieurs = c.membres.length > 1;
   src('parcel').setData(pf);
-  { const b = turf.bbox(pf); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: TEL() ? 60 : 140, maxZoom: 18.5, duration: 700 }); }
+  { const b = turf.bbox(pf); map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: TEL() ? { top: 50, left: 30, right: 50, bottom: Math.min(230, map.getContainer().clientHeight * 0.55) } : 140, maxZoom: 18.5, duration: 700 }); }
   status(`${plusieurs ? `${c.membres.length} parcelles` : 'Parcelle'} <b>${esc(D.refTexte(pf.properties))}</b> · ${esc(pf.properties.nom_com)}${plusieurs ? ` · ${fmt(turf.area(pf))} m² au total` : ''}.<div class="choix"><button id="goOk">Analyser</button><button id="goAgent">Analyse approfondie</button><button class="ghost" id="goNon">Annuler</button></div><span style="font-size:12px"><b>Plusieurs parcelles ?</b> ${TEL() ? 'Touchez' : 'Cliquez'} les parcelles voisines sur la carte pour les ajouter au terrain (ou les retirer). Analyser : ${COUT_WEB}. Analyse approfondie, vérifiée par nos agents aux sources officielles : ${COUT_AGENT} de plus.</span>`);
   const fin = m => () => { if (choix !== c) return; choix = null; if (c.n === clicId) clicId++; c.r(m ? { mode: m, parcel: pf, membres: c.membres } : null); };
   $('#goOk').onclick = fin('simple');
